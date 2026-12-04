@@ -52,7 +52,7 @@ import {
 } from '../../../shared/src/index.js';
 import { UMKEHR_KRYPTO_LIMIT_PUFFER, executeTrade, kapitalDeckel, resolveBrokerMode } from '../core/broker.js';
 import { kontoTore, symbolSperreAusVermerk } from '../core/kontoTore.js';
-import { assetStand, brokerVerbindung } from '../core/orderRouting.js';
+import { assetStand, brokerVerbindung, verbindungUnlesbar } from '../core/orderRouting.js';
 import { heileSchutz } from '../core/schutzStop.js';
 import { mayTrade } from '../core/access.js';
 import { clampStrategyRisk, corePct } from '../core/rulesTrading.js';
@@ -245,6 +245,9 @@ export function kontoPlan(
  */
 export const UMKEHR_BRUCHSTUECK_MIN_WERT = 10;
 
+/** Ein Bruchstück-Kauf bewegt mindestens diesen Anteil des Zielbetrags je Platz. */
+export const UMKEHR_BRUCHSTUECK_MIN_ANTEIL = 0.25;
+
 /**
  * Stückzahl: ganze Stücke bei Aktien/ETFs, Krypto auf 6 Stellen.
  *
@@ -283,9 +286,12 @@ export async function teilbareSymbole(uid: string, symbole: ReadonlyArray<string
   const kandidaten = [...new Set(symbole)].filter((s) => classify(s) !== 'crypto');
   if (kandidaten.length === 0) return ergebnis;
   const verbindung = await brokerVerbindung(uid).catch(() => 'fehler' as const);
-  // Verbindung nicht ermittelbar: lieber kein Bruchstück als eines, das dann
-  // am Broker scheitert.
-  if (verbindung === 'fehler') return ergebnis;
+  /* `brokerVerbindung` WIRFT nie: Bei einem Lesefehler liefert es `null`
+   * und merkt sich die Konto-Kennung (Red-Team 04.12., M1). „null" heißt
+   * also „kein Broker" ODER „nicht lesbar" — nur der Merker trennt beides.
+   * Nicht lesbar: lieber kein Bruchstück als eines, das ein Broker-Konto
+   * dann als Papier bucht. */
+  if (verbindung === 'fehler' || (verbindung === null && verbindungUnlesbar(uid))) return ergebnis;
   for (const sym of kandidaten) {
     if (verbindung === null) {
       ergebnis.add(sym);
@@ -374,7 +380,11 @@ export function kaufAuftraegeMitGrund(
       if (geplant) klumpen += 1;
       continue;
     }
-    const qty = umkehrStueck(Math.min(zielWert, rest * BARGELD_ANTEIL), px, classify(k.symbol), opts.teilbar?.(k.symbol) === true);
+    let qty = umkehrStueck(Math.min(zielWert, rest * BARGELD_ANTEIL), px, classify(k.symbol), opts.teilbar?.(k.symbol) === true);
+    /* Kein Staub-Platz (Red-Team 04.12., N2): Ein Bruchstück, das weniger als
+     * ein Viertel des Zielbetrags bewegt, belegt einen der zehn Plätze für
+     * fast nichts — typisch, wenn das Bargeld fast aufgebraucht ist. */
+    if (qty > 0 && qty < 1 && classify(k.symbol) !== 'crypto' && qty * px < UMKEHR_BRUCHSTUECK_MIN_ANTEIL * zielWert) qty = 0;
     if (!(qty > 0)) {
       // 26.10.: Bei ~30 % Bargeld meldete der Lauf „kein Bargeld" — tatsächlich
       // war der Zielbetrag je Platz kleiner als EIN Stück (z. B. META ~700 $).
@@ -703,9 +713,13 @@ async function fuehreAus(
     k.id,
     [...kandidaten, ...reserve.filter(kaufbar)]
       .map((x) => x.symbol)
+      // Nur Papiere, bei denen ein Bruchstück überhaupt möglich ist (Kurs über
+      // dem Mindestwert). NICHT am Anfangs-Bargeld gemessen (Red-Team N1):
+      // Es sinkt beim Durchlauf, und ein Symbol, das anfangs noch passte,
+      // fehlte dann in der Menge.
       .filter((sym) => {
         const px = preis(sym);
-        return px !== null && px > 0 && Math.min(zielWert, bargeld * BARGELD_ANTEIL) < px;
+        return px !== null && px > UMKEHR_BRUCHSTUECK_MIN_WERT;
       }),
   );
   const wahl = kaufAuftraegeMitGrund(

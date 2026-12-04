@@ -17,16 +17,18 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { verbindungMock, assetMock } = vi.hoisted(() => ({ verbindungMock: vi.fn(), assetMock: vi.fn() }));
+const { verbindungMock, assetMock, unlesbarMock } = vi.hoisted(() => ({ verbindungMock: vi.fn(), assetMock: vi.fn(), unlesbarMock: vi.fn(() => false) }));
 
 vi.mock('firebase-admin/firestore', () => ({ getFirestore: () => ({}), FieldValue: {}, FieldPath: class {}, Timestamp: { now: () => 0 } }));
 vi.mock('../src/core/orderRouting.js', async (orig) => ({
   ...((await orig()) as object),
   brokerVerbindung: verbindungMock,
   assetStand: assetMock,
+  verbindungUnlesbar: unlesbarMock,
 }));
 
 const {
+  UMKEHR_BRUCHSTUECK_MIN_ANTEIL,
   UMKEHR_BRUCHSTUECK_MIN_WERT,
   kaufAuftraegeMitGrund,
   teilbareSymbole,
@@ -113,6 +115,19 @@ describe('kaufAuftraegeMitGrund mit teilbar (der 04.12.)', () => {
     expect(r.keinBargeld + r.zuTeuer).toBe(2);
   });
 
+  it('Runde 1, N2: kein Staub-Platz — ein Bruchstück unter einem Viertel des Zielbetrags wird nicht gekauft', () => {
+    expect(UMKEHR_BRUCHSTUECK_MIN_ANTEIL).toBe(0.25);
+    // Ziel 60, Bargeld 12 → Bruchstück wäre 11,76 $ (≥ 10 $ Mindestwert, aber < 15 $ = 25 % des Ziels)
+    const r = kaufAuftraegeMitGrund([k('MSFT')], px, 12, 60, 10, { teilbar: () => true });
+    expect(r.auftraege).toEqual([]);
+    expect(r.keinBargeld).toBe(1);
+    // genau an der Grenze (15 $) wird gekauft
+    const ok = kaufAuftraegeMitGrund([k('MSFT')], px, 15.5, 60, 10, { teilbar: () => true });
+    expect(ok.auftraege).toHaveLength(1);
+    // ganze Stücke sind vom Staub-Filter unberührt (2 Stück à 2 $ bei Ziel 100)
+    expect(kaufAuftraegeMitGrund([k('XLF')], () => 2, 1000, 5, 10, { teilbar: () => true }).auftraege).toEqual([{ symbol: 'XLF', qty: 2, preis: 2 }]);
+  });
+
   it('Plätze und Klumpen gelten weiter: ein Bruchstück belegt einen Platz', () => {
     const r = kaufAuftraegeMitGrund(geplant, px, 1_000, 60, 2, { teilbar: () => true });
     expect(r.auftraege).toHaveLength(2);
@@ -124,6 +139,8 @@ describe('teilbareSymbole', () => {
   beforeEach(() => {
     verbindungMock.mockReset();
     assetMock.mockReset();
+    unlesbarMock.mockReset();
+    unlesbarMock.mockReturnValue(false);
   });
   const bekannt = (fractionable: boolean, tradable = true) => ({ art: 'bekannt', asset: { symbol: 'X', tradable, fractionable } });
 
@@ -152,6 +169,16 @@ describe('teilbareSymbole', () => {
     verbindungMock.mockRejectedValue(new Error('firestore'));
     expect((await teilbareSymbole('u1', ['MSFT'])).size).toBe(0);
     expect(assetMock).not.toHaveBeenCalled();
+  });
+
+  it('Runde 1, M1: `brokerVerbindung` WIRFT nie — bei Lesefehler liefert es null und setzt den Merker → kein „reines Papier"', async () => {
+    verbindungMock.mockResolvedValue(null);
+    unlesbarMock.mockReturnValue(true);
+    expect((await teilbareSymbole('u1', ['MSFT', 'AAPL'])).size).toBe(0);
+    expect(unlesbarMock).toHaveBeenCalledWith('u1');
+    // dieselbe null-Antwort OHNE Merker ist ein echtes Papier-Konto
+    unlesbarMock.mockReturnValue(false);
+    expect((await teilbareSymbole('u1', ['MSFT'])).size).toBe(1);
   });
 
   it('nichts zu fragen → keine Verbindung geholt', async () => {
@@ -191,7 +218,8 @@ describe('Schutz-Runde und Verdrahtung', () => {
   it('der Lauf übergibt das Flag NUR für Bruchstücke außerhalb von Krypto, und fragt die Teilbarkeit nur wo nötig', () => {
     const lauf = lies('scheduled', 'umkehrLauf.ts');
     expect(lauf).toContain("...(a.qty < 1 && klasse !== 'crypto' ? { bruchstueckErlaubt: true } : {}),");
-    expect(lauf).toContain('return px !== null && px > 0 && Math.min(zielWert, bargeld * BARGELD_ANTEIL) < px;');
+    // Runde 1, N1: gefragt wird nach dem Kurs, NICHT nach dem Anfangs-Bargeld (es sinkt beim Durchlauf)
+    expect(lauf).toContain('return px !== null && px > UMKEHR_BRUCHSTUECK_MIN_WERT;');
     expect(lauf).toContain('teilbar: (sym) => teilbarSet.has(sym),');
   });
 
