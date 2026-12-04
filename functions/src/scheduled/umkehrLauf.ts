@@ -52,7 +52,7 @@ import {
 } from '../../../shared/src/index.js';
 import { UMKEHR_KRYPTO_LIMIT_PUFFER, executeTrade, kapitalDeckel, resolveBrokerMode } from '../core/broker.js';
 import { kontoTore, symbolSperreAusVermerk } from '../core/kontoTore.js';
-import { brokerVerbindung } from '../core/orderRouting.js';
+import { assetStand, brokerVerbindung } from '../core/orderRouting.js';
 import { heileSchutz } from '../core/schutzStop.js';
 import { mayTrade } from '../core/access.js';
 import { clampStrategyRisk, corePct } from '../core/rulesTrading.js';
@@ -237,14 +237,65 @@ export function kontoPlan(
   return { kaufen, verkaufen, reserve: reserve.slice(0, PLAN_RESERVE_MAX), verworfen };
 }
 
-/** Stückzahl: ganze Stücke bei Aktien/ETFs, Krypto auf 6 Stellen. */
-export function umkehrStueck(wert: number, preis: number, klasse: string): number {
+/**
+ * Kleinster Auftragswert eines Bruchstück-Kaufs. Alpaca verlangt für
+ * Bruchstücke mindestens 1 $; darunter frisst der Spread den Trade, und
+ * die Position wäre Staub. 10 $ lassen jeden Platz zu, der überhaupt etwas
+ * bewegt.
+ */
+export const UMKEHR_BRUCHSTUECK_MIN_WERT = 10;
+
+/**
+ * Stückzahl: ganze Stücke bei Aktien/ETFs, Krypto auf 6 Stellen.
+ *
+ * `teilbar` (04.12.): Ist der Zielbetrag je Platz kleiner als EIN Stück, gab
+ * es bisher null — der Lauf meldete „zu teuer" und das Signal blieb
+ * ungehandelt. Am 04.12. traf das alle vier geplanten Käufe (MSFT, AAPL,
+ * WMT) in zwei Konten, schon am 23.11. dasselbe: Das aktive Kapital nach
+ * Sockel ist klein, ein Platz liegt unter dem Kurs. Mit `teilbar` wird dann
+ * ein Bruchstück gekauft (4 Stellen, Mindestwert `UMKEHR_BRUCHSTUECK_MIN_WERT`).
+ * Ab einem ganzen Stück bleibt es bei GANZEN Stücken: Alpaca nimmt Stops nur
+ * für ganze Stücke, und ein Bruchstück-Rest bliebe ohne Netz.
+ */
+export function umkehrStueck(wert: number, preis: number, klasse: string, teilbar = false): number {
   if (!(wert > 0) || !(preis > 0)) return 0;
   const roh = wert / preis;
-  return klasse === 'crypto' ? Math.floor(roh * 1e6) / 1e6 : Math.floor(roh);
+  if (klasse === 'crypto') return Math.floor(roh * 1e6) / 1e6;
+  if (roh >= 1) return Math.floor(roh);
+  if (!teilbar || wert < UMKEHR_BRUCHSTUECK_MIN_WERT) return 0;
+  return Math.floor(roh * 1e4) / 1e4;
 }
 
 export interface KaufAuftrag { symbol: string; qty: number; preis: number }
+
+/**
+ * Welche dieser Symbole darf das Konto als Bruchstück kaufen (04.12.)?
+ *
+ * Konto MIT Broker: Alpaca sagt es (`assetStand.fractionable`, 24 h
+ * zwischengespeichert). Unklar oder unbekannt heißt „nein" — die Prüfung
+ * darf einen Kauf nur ermöglichen, nie auf Verdacht eine Order erzwingen;
+ * `executeTrade` prüft dieselbe Eigenschaft noch einmal.
+ * Konto OHNE Broker (reines Papier): Die Buchung simuliert, Bruchstücke
+ * sind dort frei. Krypto ist nie dabei (hat eigene Stückelung).
+ */
+export async function teilbareSymbole(uid: string, symbole: ReadonlyArray<string>): Promise<Set<string>> {
+  const ergebnis = new Set<string>();
+  const kandidaten = [...new Set(symbole)].filter((s) => classify(s) !== 'crypto');
+  if (kandidaten.length === 0) return ergebnis;
+  const verbindung = await brokerVerbindung(uid).catch(() => 'fehler' as const);
+  // Verbindung nicht ermittelbar: lieber kein Bruchstück als eines, das dann
+  // am Broker scheitert.
+  if (verbindung === 'fehler') return ergebnis;
+  for (const sym of kandidaten) {
+    if (verbindung === null) {
+      ergebnis.add(sym);
+      continue;
+    }
+    const stand = await assetStand(verbindung, sym).catch(() => null);
+    if (stand && stand.art === 'bekannt' && stand.asset.fractionable === true && stand.asset.tradable !== false) ergebnis.add(sym);
+  }
+  return ergebnis;
+}
 
 /**
  * Kaufaufträge aus dem Plan (pur): je Platz der Zielwert, aber nie mehr
@@ -286,7 +337,12 @@ export function kaufAuftraegeMitGrund(
    * wird hier geprüft, mit dem, was WIRKLICH gekauft wird — der Abend
    * prüfte es unter der Annahme, dass alle geplanten Käufe stattfinden.
    */
-  opts: { reserve?: ReadonlyArray<PlanKauf>; depot?: ReadonlyArray<string> } = {},
+  opts: {
+    reserve?: ReadonlyArray<PlanKauf>;
+    depot?: ReadonlyArray<string>;
+    /** Darf dieses Symbol als Bruchstück gekauft werden? (04.12.; ohne Angabe: nie.) */
+    teilbar?: (symbol: string) => boolean;
+  } = {},
 ): { auftraege: KaufAuftrag[]; keinKurs: number; keinPlatz: number; keinBargeld: number; zuTeuer: number; klumpen: number; ersatz: number } {
   const auftraege: KaufAuftrag[] = [];
   let keinKurs = 0;
@@ -318,7 +374,7 @@ export function kaufAuftraegeMitGrund(
       if (geplant) klumpen += 1;
       continue;
     }
-    const qty = umkehrStueck(Math.min(zielWert, rest * BARGELD_ANTEIL), px, classify(k.symbol));
+    const qty = umkehrStueck(Math.min(zielWert, rest * BARGELD_ANTEIL), px, classify(k.symbol), opts.teilbar?.(k.symbol) === true);
     if (!(qty > 0)) {
       // 26.10.: Bei ~30 % Bargeld meldete der Lauf „kein Bargeld" — tatsächlich
       // war der Zielbetrag je Platz kleiner als EIN Stück (z. B. META ~700 $).
@@ -639,19 +695,38 @@ async function fuehreAus(
   const klasseAus = kaufen.filter((x) => !klasseAn(x.symbol)).length;
   ohne.klasseAus += klasseAus;
   ohne.gehalten += kaufen.length - kandidaten.length - klasseAus;
+  const zielWert = umkehrPositionsWert(equity, corePct(clamped));
+  /* Welche Symbole dürfen als Bruchstück gekauft werden? Nur gefragt, wo der
+   * Platz unter einem Stück liegt — sonst ändert sich nichts und es kostet
+   * keinen Broker-Aufruf. */
+  const teilbarSet = await teilbareSymbole(
+    k.id,
+    [...kandidaten, ...reserve.filter(kaufbar)]
+      .map((x) => x.symbol)
+      .filter((sym) => {
+        const px = preis(sym);
+        return px !== null && px > 0 && Math.min(zielWert, bargeld * BARGELD_ANTEIL) < px;
+      }),
+  );
   const wahl = kaufAuftraegeMitGrund(
     kandidaten,
     preis,
     bargeld,
-    umkehrPositionsWert(equity, corePct(clamped)),
+    zielWert,
     frei,
     {
+      teilbar: (sym) => teilbarSet.has(sym),
       reserve: reserve.filter(kaufbar),
       // Klumpen-Limit mit dem, was wirklich gehalten und gekauft wird.
       depot: [...alle.entries()].filter(([, p]) => umkehrBesitz(p)).map(([sym]) => sym),
     },
   );
   const auftraege = wahl.auftraege;
+  for (const a of auftraege) {
+    if (a.qty < 1 && classify(a.symbol) !== 'crypto') {
+      logger.info(`Umkehr ${k.id} ${a.symbol}: Platz kleiner als ein Stück — Bruchstück ${a.qty} (${Math.round(a.qty * a.preis)} $)`);
+    }
+  }
   ohne.keinKurs += wahl.keinKurs;
   ohne.keinPlatz += wahl.keinPlatz;
   ohne.keinBargeld += wahl.keinBargeld;
@@ -672,6 +747,8 @@ async function fuehreAus(
         quelle: 'umkehr',
         bucket: bucketKey({ assetClass: klasse, timeframe: 'daily', signature: 'umkehr', side: 'long' }),
         signalContext: { typ: 'umkehr' },
+        // Papier-Konto ohne Broker: Die Buchung lehnt sonst 0,4 Stück ab (04.12.).
+        ...(a.qty < 1 && klasse !== 'crypto' ? { bruchstueckErlaubt: true } : {}),
       },
       clamped,
       laufId,
@@ -723,7 +800,9 @@ export function umkehrSchutzPruefbar(
   klasse: string | null,
 ): boolean {
   if (p.broker !== true || p.side === 'short' || !umkehrBesitz(p as Position)) return false;
-  if (kurs === null || !(kurs > 0) || !(p.avgEntry > 0) || !(p.qty > 0)) return false;
+  // Unter einem ganzen Stück gibt es keinen Broker-Stop (Alpaca: Stops nur für
+  // ganze Stücke) — dort die Runde zu fahren, hieße jeden Lauf „kein Plan".
+  if (kurs === null || !(kurs > 0) || !(p.avgEntry > 0) || !(p.qty >= 1)) return false;
   return kurs > umkehrNotbremseLevel(p.avgEntry, umkehrParameterFuer(klasse)) * SCHUTZ_RUNDE_ABSTAND;
 }
 

@@ -281,6 +281,20 @@ export async function fillSchonGebucht(uid: string, brokerOrderId: string | null
   return schon !== null && !schon.empty;
 }
 
+/**
+ * Schließt diese Order einen BRUCHSTÜCK-Bestand (pur)?
+ *
+ * Dann sind Bruchstücke immer erlaubt — unabhängig davon, was die
+ * Asset-Metadaten sagen oder ob sie erreichbar sind. Sonst gälte für den
+ * Ausstieg `fractional = (asset?.fractionable ?? istKrypto)`: Bei fehlenden
+ * Metadaten wäre 0,4 Stück „unter 1" und der Verkauf würde mit
+ * `qty_unter_1` abgewiesen — ein Ausstieg, der an einer Prüfung scheitert
+ * (Regel: Ausstiege werden nie verhindert).
+ */
+export function schliesstBruchstueck(schliesst: boolean, positionsMenge: number | null | undefined): boolean {
+  return schliesst && typeof positionsMenge === 'number' && Number.isFinite(positionsMenge) && positionsMenge > 0 && positionsMenge % 1 !== 0;
+}
+
 export function mengeZuKlein(qty: number, fractional: boolean, echterFill: boolean): boolean {
   if (echterFill) return !(qty > 0);
   return !(qty >= (fractional ? 1e-6 : 1));
@@ -864,6 +878,14 @@ export interface TradeRequest {
    */
   aufstockung?: boolean;
   /**
+   * Bruchstücke beim Kauf erlaubt, auch für Aktien/ETFs (Umkehr, 04.12.).
+   * Gilt NUR für die Papier-Buchung eines Kontos ohne Broker: Beim Broker
+   * entscheidet `asset.fractionable`, und ein echter Fill wird ohnehin
+   * gebucht. Ohne das Flag lehnt die Buchung 0,4 Stück mit `qty_unter_1`
+   * ab. Setzt nur, wer die Stückzahl selbst plant und kennt.
+   */
+  bruchstueckErlaubt?: boolean;
+  /**
    * Ausführungszeit laut Broker (Drift-Paket 2, 08.10.) — für Trades, die der
    * Ereigniskanal nachbucht. Ohne Angabe gilt die Buchungszeit. Der Trade
    * und eine neu eröffnete Position tragen dann den echten Zeitpunkt (FIFO,
@@ -1328,7 +1350,8 @@ export async function executeTrade(
   // Leerverkäufe verlangen bei Alpaca GANZE Stücke — fractionable gilt nur
   // für Long-Käufe und das Schließen fraktionaler Bestände (Short-Audit 07.08.).
   const fractional =
-    (asset?.fractionable ?? (klasse === 'crypto')) && !(req.side === 'sell' && !schliesst);
+    ((asset?.fractionable ?? (klasse === 'crypto')) && !(req.side === 'sell' && !schliesst))
+    || schliesstBruchstueck(schliesst, position?.qty);
   // Für die MENGE reicht der Schätzpreis: Er entscheidet über die Stückzahl,
   // nicht über den Buchwert. Der echte Kurs kommt gleich vom Broker zurück
   // und ersetzt ihn beim Buchen.
@@ -2253,7 +2276,7 @@ export async function executePaperTrade(req: TradeRequest, strategy: Strategy): 
         return { executed: true, trade: { ...trade, id: tradeRef.id } };
       }
       const cls = req.assetClass ?? classify(req.symbol);
-      const fractional = cls === 'crypto';
+      const fractional = cls === 'crypto' || req.bruchstueckErlaubt === true;
       const qty = req.qty ?? sizeOrder(strategy, deckung, eff, fractional, req.margin, req.stopDistancePct, req.sizeFactor);
       if (mengeZuKlein(qty, fractional, echterFill)) {
         return { executed: false, reason: 'qty_unter_1' };
