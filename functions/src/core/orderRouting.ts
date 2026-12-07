@@ -784,6 +784,18 @@ export async function routeOrder(
             fetchImpl,
           );
           if (stand && stand.filledQty > 0 && stand.filledAvgPreis > 0) {
+            /* MESSUNG (07.12.): `restStorniert: true` sagt dem Buch, der Rest
+             * der Order fülle nie mehr. Das gilt erst im ENDZUSTAND; Alpaca
+             * bestätigt einen Storno aber zuerst nur (`pending_cancel`), und
+             * dann kann der Rest noch füllen — das Buch behielte Stücke, die
+             * der Broker verkauft hat (Fehlbestand, später Short). Ob das in
+             * der Praxis vorkommt, ist ungemessen: Wird die Zusicherung auf
+             * einen noch lebenden Rest gegeben, steht es jetzt im Log. */
+            if (!ORDER_ENDZUSTAENDE.has(stand.status)) {
+              logger.warn(
+                `routeOrder ${auftrag.symbol}: schließender Teilfill ${stand.filledQty} von ${auftrag.qty} — Rest-Storno angenommen, Order ${order.id} aber im Zustand ${stand.status} (kein Endzustand); Buch rechnet mit totem Rest`,
+              );
+            }
             return {
               ausgefuehrt: true,
               fillPreis: stand.filledAvgPreis,
