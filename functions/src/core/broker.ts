@@ -45,6 +45,7 @@ import {
   alpacaOrderAbfragen,
   alpacaOrderPerClientId,
   alpacaOrderStornieren,
+  alpacaPosition,
   rundeLimitPreis,
   warteAufFill,
 } from './alpacaBroker.js';
@@ -293,6 +294,33 @@ export async function fillSchonGebucht(uid: string, brokerOrderId: string | null
  */
 export function schliesstBruchstueck(schliesst: boolean, positionsMenge: number | null | undefined): boolean {
   return schliesst && typeof positionsMenge === 'number' && Number.isFinite(positionsMenge) && positionsMenge > 0 && positionsMenge % 1 !== 0;
+}
+
+/**
+ * Deckt der Broker-Bestand einen Ausstieg (pur)? MESSUNG, kein Tor (07.12.).
+ *
+ * Am 07.12. standen beim Broker vier Positionen, die das Buch nicht führt
+ * (PFE −1 als Short, SNDK +14, BOTZ +2, dazu TXG −48). Die Spur von PFE
+ * führt zu einem Ausstieg, der mehr verkaufte, als der Broker hielt: Ein
+ * Exit liest nirgends den Bestand, sondern verkauft die BUCH-Menge. Wo die
+ * Lücke entsteht, ist ohne Daten offen (Teilfill einer schließenden Order,
+ * der Rest füllt nach dem Storno noch; fillSync kann den Rest nicht buchen).
+ * Bevor am Ausstieg etwas verändert wird — Exits werden nie verhindert —,
+ * wird er gemessen: `executeTrade` vergleicht vor dem Senden und meldet.
+ *
+ * `ok`: Bestand deckt die Buchmenge (0,5 % Luft für Gebührenabzug).
+ * `weniger`: Broker hält weniger als das Buch. `keiner`: Broker hält nichts.
+ * `gegenseite`: Broker führt die andere Richtung (der Exit würde sie
+ * vergrößern).
+ */
+export function exitDeckung(
+  buchMenge: number,
+  buchSeite: 'long' | 'short',
+  bestand: { qty: number; seite: 'long' | 'short' } | null,
+): 'ok' | 'weniger' | 'keiner' | 'gegenseite' {
+  if (bestand === null || !(bestand.qty > 0)) return 'keiner';
+  if (bestand.seite !== buchSeite) return 'gegenseite';
+  return bestand.qty >= buchMenge * 0.995 ? 'ok' : 'weniger';
 }
 
 export function mengeZuKlein(qty: number, fractional: boolean, echterFill: boolean): boolean {
@@ -1433,6 +1461,24 @@ export async function executeTrade(
   if (eroeffnet && (await stehengelassenerEinstieg(req.uid, req.symbol))) {
     logger.info(`executeTrade ${req.uid} ${req.symbol}: Einstiegs-Order arbeitet noch beim Broker — kein zweiter Einstieg`);
     return { executed: false, reason: 'einstieg_order_laeuft' };
+  }
+
+  /* MESSUNG (07.12.): Hält der Broker, was das Buch zu verkaufen anschickt?
+   * Nur loggen — der Ausstieg geht unverändert raus. Ein Lesefehler ändert
+   * nichts. */
+  if (schliesst && position?.broker === true) {
+    try {
+      const bestand = await alpacaPosition(verbindung.mode, req.symbol, verbindung.schluessel);
+      const buchSeite = position.side === 'short' ? 'short' : 'long';
+      const befund = exitDeckung(position.qty, buchSeite, bestand);
+      if (befund !== 'ok') {
+        logger.warn(
+          `EXIT OHNE DECKUNG ${req.uid} ${req.symbol}: ${befund} — Buch ${position.qty} ${buchSeite} / Broker ${bestand ? `${bestand.qty} ${bestand.seite} (frei ${bestand.verfuegbar})` : 'nichts'}; Order über ${qty}`,
+        );
+      }
+    } catch {
+      // Messung darf nie stören.
+    }
   }
 
   const routing = await routeOrder(verbindung, {

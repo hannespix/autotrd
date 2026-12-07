@@ -307,6 +307,17 @@ export async function fillSyncKonto(
     }
     if (r.reason === 'fill_schon_gebucht') {
       // Rennen mit einem anderen Pfad — schon erledigt, weiter.
+      /* Aber NICHT immer: Bei einer SCHLIESSENDEN Order mit Restmenge ist das
+       * kein Rennen, sondern die Doppelbuchungs-Sperre (der erste Teil trägt
+       * dieselbe Order-Kennung) — der Rest wird so nie ins Buch gebucht, das
+       * Buch behält ihn, der Broker hat ihn verkauft (Fehlbestand). Bis
+       * 07.12. verschwand das stumm; jetzt steht es im Log, damit der Fall
+       * messbar wird (Forensik PFE). */
+      if (schliesst && fehlt > 1e-9) {
+        logger.warn(
+          `fillSync ${uid} ${o.symbol}: Rest ${fehlt} der schließenden Order ${o.orderId} nicht buchbar (fill_schon_gebucht) — Buch behält ihn, Fehlbestand droht`,
+        );
+      }
       cursorNeu = o.zuletzt > cursorNeu ? o.zuletzt : cursorNeu;
       continue;
     }
