@@ -1,12 +1,11 @@
 /**
  * Rest einer schließenden Order (24.12.) — Verhalten, nicht Quelltext.
  *
- * Vorfall 22.12.: `routeOrder` buchte den ersten Teilfill eines Verkaufs
- * (AGL 13 von 15, CLYM 6 von 33), der Storno des Rests stand noch auf
- * `pending_cancel`, und Alpaca füllte weiter. `fillSync` fand den Rest, aber
- * die Doppelbuchungs-Sperre wies ihn ab, weil die erste Tranche dieselbe
- * Order-Kennung trägt. Das Buch behielt 2 bzw. 27 Stück, der Broker 0 bzw. 6,
- * und die Abgleich-Sperre stoppte alle Einstiege des Kontos.
+ * Vorfall 22.12.: `routeOrder` buchte den ersten Teilfill eines Verkaufs, der
+ * Storno des Rests stand noch auf `pending_cancel`, und Alpaca füllte weiter.
+ * `fillSync` fand den Rest, aber die Doppelbuchungs-Sperre wies ihn ab, weil
+ * die erste Tranche dieselbe Order-Kennung trägt. Das Buch behielt Stücke, die
+ * der Broker verkauft hatte (Fehlbestand). Mengen und Symbol hier sind erfunden.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -63,74 +62,74 @@ const { DEFAULT_STRATEGY } = await import('../../shared/src/index.js');
 
 const verkauf = (qty: number, extra: Doc = {}) =>
   executePaperTrade(
-    { uid: 'u1', symbol: 'CLYM', side: 'sell', price: 10, qty, fillPreis: 10, brokerOrderId: 'o1', source: 'engine', assetClass: 'stocks_us',
+    { uid: 'u1', symbol: 'ACME', side: 'sell', price: 10, qty, fillPreis: 10, brokerOrderId: 'o1', source: 'engine', assetClass: 'stocks_us',
       ausgefuehrtAt: '2026-12-22T14:46:00.000Z', restStorniert: true, ...extra } as Parameters<typeof executePaperTrade>[0],
     DEFAULT_STRATEGY,
   );
 
 beforeEach(() => {
   buch.user = { wallet: { paperBalance: 1000 } };
-  buch.pos = { symbol: 'CLYM', side: 'long', qty: 33, avgEntry: 9, openedAt: '2026-12-15T14:45:00.000Z', broker: true };
+  buch.pos = { symbol: 'ACME', side: 'long', qty: 40, avgEntry: 9, openedAt: '2026-12-15T14:45:00.000Z', broker: true };
   buch.trades = [];
 });
 
 describe('Rest einer schließenden Order wird als Differenz gebucht', () => {
-  it('der Fall vom 22.12.: 6 von 33 gebucht, 21 folgen → das Buch steht bei 6 wie der Broker', async () => {
-    expect((await verkauf(6, { ausgefuehrtAt: '2026-12-22T14:45:35.000Z' })).executed).toBe(true);
-    expect(buch.pos).toMatchObject({ qty: 27 });
-    expect((await verkauf(21, { restNach: 6 })).executed).toBe(true);
-    expect(buch.pos).toMatchObject({ qty: 6 });
-    expect(buch.trades.map((t) => t['qty'])).toEqual([6, 21]);
+  it('erste Tranche gebucht, Rest folgt → das Buch steht wie der Broker', async () => {
+    expect((await verkauf(8, { ausgefuehrtAt: '2026-12-22T14:45:35.000Z' })).executed).toBe(true);
+    expect(buch.pos).toMatchObject({ qty: 32 });
+    expect((await verkauf(25, { restNach: 8 })).executed).toBe(true);
+    expect(buch.pos).toMatchObject({ qty: 7 });
+    expect(buch.trades.map((t) => t['qty'])).toEqual([8, 25]);
   });
 
-  it('AGL: 13 von 15, Rest 2 → die Position ist ganz zu', async () => {
-    buch.pos = { ...buch.pos, qty: 15 };
-    await verkauf(13);
-    expect((await verkauf(2, { restNach: 13 })).executed).toBe(true);
+  it('Rest schließt alles: 17 von 20, Rest 3 → die Position ist ganz zu', async () => {
+    buch.pos = { ...buch.pos, qty: 20 };
+    await verkauf(17);
+    expect((await verkauf(3, { restNach: 17 })).executed).toBe(true);
     expect(buch.pos).toBeNull();
   });
 
   it('dieselbe Differenz zweimal (paralleler Lauf) wird nur einmal gebucht', async () => {
-    await verkauf(6);
-    await verkauf(21, { restNach: 6 });
+    await verkauf(8);
+    await verkauf(25, { restNach: 8 });
     const kasse = lies(buch.user, 'wallet.paperBalance');
-    expect(await verkauf(21, { restNach: 6 })).toMatchObject({ executed: false, reason: 'fill_schon_gebucht' });
-    expect(buch.pos).toMatchObject({ qty: 6 });
+    expect(await verkauf(25, { restNach: 8 })).toMatchObject({ executed: false, reason: 'fill_schon_gebucht' });
+    expect(buch.pos).toMatchObject({ qty: 7 });
     expect(lies(buch.user, 'wallet.paperBalance')).toBe(kasse);
   });
 
   it('ohne restNach bleibt die Doppelbuchungs-Sperre, wie sie war', async () => {
-    await verkauf(6);
-    expect(await verkauf(21)).toMatchObject({ executed: false, reason: 'fill_schon_gebucht' });
-    expect(buch.pos).toMatchObject({ qty: 27 });
+    await verkauf(8);
+    expect(await verkauf(25)).toMatchObject({ executed: false, reason: 'fill_schon_gebucht' });
+    expect(buch.pos).toMatchObject({ qty: 32 });
   });
 
   it('eine NEUE Position desselben Symbols wird vom alten Rest nicht verkleinert', async () => {
-    await verkauf(6);
+    await verkauf(8);
     buch.pos = { ...buch.pos, openedAt: '2026-12-22T15:30:00.000Z' }; // gleiche Menge, nur neuer
-    expect(await verkauf(21, { restNach: 6 })).toMatchObject({ executed: false, reason: 'fill_schon_gebucht' });
-    expect(buch.pos).toMatchObject({ qty: 27 });
+    expect(await verkauf(25, { restNach: 8 })).toMatchObject({ executed: false, reason: 'fill_schon_gebucht' });
+    expect(buch.pos).toMatchObject({ qty: 32 });
   });
 
   it('nach einer Depot-Übernahme steckt der Rest schon im Buch — nicht noch einmal buchen', async () => {
-    await verkauf(6);
-    buch.pos = { ...buch.pos, qty: 6 }; // Broker-Bestand übernommen, openedAt bleibt alt
-    expect(await verkauf(21, { restNach: 6 })).toMatchObject({ executed: false, reason: 'fill_schon_gebucht' });
-    expect(buch.pos).toMatchObject({ qty: 6 });
+    await verkauf(8);
+    buch.pos = { ...buch.pos, qty: 7 }; // Broker-Bestand übernommen, openedAt bleibt alt
+    expect(await verkauf(25, { restNach: 8 })).toMatchObject({ executed: false, reason: 'fill_schon_gebucht' });
+    expect(buch.pos).toMatchObject({ qty: 7 });
   });
 
   it('drei Tranchen hintereinander', async () => {
-    await verkauf(6);
-    expect((await verkauf(10, { restNach: 6 })).executed).toBe(true);
-    expect((await verkauf(11, { restNach: 16 })).executed).toBe(true);
-    expect(buch.pos).toMatchObject({ qty: 6 });
+    await verkauf(8);
+    expect((await verkauf(12, { restNach: 8 })).executed).toBe(true);
+    expect((await verkauf(13, { restNach: 20 })).executed).toBe(true);
+    expect(buch.pos).toMatchObject({ qty: 7 });
   });
 
   it('ohne Position eröffnet ein Rest nichts', async () => {
-    await verkauf(6);
+    await verkauf(8);
     buch.pos = null;
-    expect((await verkauf(21, { restNach: 6 })).executed).toBe(false);
-    expect((await verkauf(21, { restNach: 6, openShort: true })).executed).toBe(false);
+    expect((await verkauf(25, { restNach: 8 })).executed).toBe(false);
+    expect((await verkauf(25, { restNach: 8, openShort: true })).executed).toBe(false);
     expect(buch.pos).toBeNull();
   });
 

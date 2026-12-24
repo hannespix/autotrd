@@ -281,8 +281,8 @@ export async function fillSyncKonto(
         ...(schliesst
           ? { restStorniert: endzustand, riskExit: 'fill_sync' }
           : { aufstockung: true, ...(o.side === 'sell' ? { openShort: true } : {}) }),
-        /* Rest nach einer schon gebuchten Tranche (22.12.: AGL 13/15, CLYM
-         * 6/33): `qty` ist exakt die Differenz, also wird genau sie gebucht.
+        /* Rest nach einer schon gebuchten Tranche (Vorfall
+         * 22.12.): `qty` ist exakt die Differenz, also wird genau sie gebucht.
          * Füllt die Order danach weiter, meldet der Broker eine neue
          * Ausführung und der nächste Lauf bucht wieder nur die Differenz. */
         ...(schliesst && schon > 0 ? { restStorniert: true, restNach: schon } : {}),
