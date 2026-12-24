@@ -281,6 +281,11 @@ export async function fillSyncKonto(
         ...(schliesst
           ? { restStorniert: endzustand, riskExit: 'fill_sync' }
           : { aufstockung: true, ...(o.side === 'sell' ? { openShort: true } : {}) }),
+        /* Rest nach einer schon gebuchten Tranche (22.12.: AGL 13/15, CLYM
+         * 6/33): `qty` ist exakt die Differenz, also wird genau sie gebucht.
+         * Füllt die Order danach weiter, meldet der Broker eine neue
+         * Ausführung und der nächste Lauf bucht wieder nur die Differenz. */
+        ...(schliesst && schon > 0 ? { restStorniert: true, restNach: schon } : {}),
       },
       strategy,
     ).catch((err: unknown) => ({
@@ -307,12 +312,10 @@ export async function fillSyncKonto(
     }
     if (r.reason === 'fill_schon_gebucht') {
       // Rennen mit einem anderen Pfad — schon erledigt, weiter.
-      /* Aber NICHT immer: Bei einer SCHLIESSENDEN Order mit Restmenge ist das
-       * kein Rennen, sondern die Doppelbuchungs-Sperre (der erste Teil trägt
-       * dieselbe Order-Kennung) — der Rest wird so nie ins Buch gebucht, das
-       * Buch behält ihn, der Broker hat ihn verkauft (Fehlbestand). Bis
-       * 07.12. verschwand das stumm; jetzt steht es im Log, damit der Fall
-       * messbar wird (Forensik PFE). */
+      /* Der Rest einer schließenden Order wird seit 24.12. als Differenz
+       * gebucht (`restNach`). Hier landet er nur noch, wenn sich das Buch
+       * zwischen Lesen und Buchen geändert hat oder die Position inzwischen
+       * eine andere ist — laut melden, denn sonst droht ein Fehlbestand. */
       if (schliesst && fehlt > 1e-9) {
         logger.warn(
           `fillSync ${uid} ${o.symbol}: Rest ${fehlt} der schließenden Order ${o.orderId} nicht buchbar (fill_schon_gebucht) — Buch behält ihn, Fehlbestand droht`,
