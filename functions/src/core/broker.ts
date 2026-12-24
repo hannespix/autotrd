@@ -865,6 +865,14 @@ export interface TradeRequest {
    */
   restStorniert?: boolean;
   /**
+   * REST einer schließenden Order, von der schon eine Tranche gebucht ist
+   * (24.12.): die Menge, die laut Aufrufer zu dieser Order bereits im Buch
+   * steht. `qty` ist dann die Differenz zur kumulierten Broker-Menge. Die
+   * Transaktion prüft den Stand selbst nach und bucht nur, wenn er noch
+   * stimmt — so bleibt auch ein paralleler Lauf ohne Doppelbuchung.
+   */
+  restNach?: number;
+  /**
    * Leerverkauf erlauben (Owner 26.07.): sell OHNE Position eröffnet dann
    * einen Short statt mit 'keine_position' abzulehnen. Buy auf eine
    * Short-Position deckt IMMER ein (kein Flag nötig — die Position sagt es).
@@ -1812,6 +1820,8 @@ export async function bucheOffeneOrders(uid: string, strategy: Strategy): Promis
             ...(eroeffnend
               ? { aufstockung: true, ...(d.side === 'sell' ? { openShort: true } : {}) }
               : { restStorniert: endzustand, riskExit: 'exit_nachlauf' }),
+            // Rest einer schon teilgebuchten schließenden Order (24.12.) — wie in fillSync.
+            ...(!eroeffnend && gebucht > 0 ? { restStorniert: true, restNach: gebucht } : {}),
           },
           strategy,
         ).catch((err: unknown) => ({
@@ -2082,6 +2092,36 @@ export async function bucheUnverbuchteFills(
   return { gebucht, offen: Math.max(0, fenster.size - gebucht), steckt };
 }
 
+/**
+ * Darf der Rest einer schließenden Order trotz schon gebuchter Tranche ins
+ * Buch (pur)? Nur, wenn das Buch genau den Stand hat, auf dem der Aufrufer
+ * die Differenz gerechnet hat, und die Position dieselbe ist: offen, in der
+ * Richtung, die diese Order schließt, und eröffnet VOR der ersten Tranche.
+ * Eine später neu eröffnete Position gehört nicht zu dieser Order.
+ *
+ * Und die Position muss noch genau die Menge haben, die die letzte Tranche
+ * hinterlassen hat (`restMenge`; Red-Team 24.12.): Übernimmt der Nutzer
+ * dazwischen das Depot, steckt der Rest-Verkauf schon in Menge und Bargeld —
+ * ihn dann noch zu buchen, zählte ihn doppelt. Jede andere Änderung
+ * (Nachkauf, Teilverkauf) macht die Differenz ebenso unsicher.
+ */
+export function restBuchbar(
+  restNach: number | undefined,
+  side: 'buy' | 'sell',
+  tranchen: ReadonlyArray<{ qty: unknown; executedAt: unknown; restMenge: unknown }>,
+  pos: Pick<Position, 'side' | 'openedAt' | 'qty'> | null,
+): boolean {
+  if (restNach === undefined || !(restNach > 0) || pos === null || tranchen.length === 0) return false;
+  if ((pos.side === 'short') !== (side === 'buy')) return false;
+  const gebucht = tranchen.reduce((a, t) => a + (typeof t.qty === 'number' ? t.qty : Number.NaN), 0);
+  if (!(Math.abs(gebucht - restNach) <= 1e-6)) return false;
+  // Fehlt `restMenge`, hatte die Tranche ganz geschlossen → NaN → nie buchbar.
+  const uebrig = Math.min(...tranchen.map((t) => (typeof t.restMenge === 'number' ? t.restMenge : Number.NaN)));
+  if (!(Math.abs(uebrig - pos.qty) <= 1e-6)) return false;
+  const eroeffnet = Date.parse(pos.openedAt);
+  return tranchen.every((t) => eroeffnet <= Date.parse(String(t.executedAt)));
+}
+
 export async function executePaperTrade(req: TradeRequest, strategy: Strategy): Promise<TradeResult> {
   const db = getFirestore();
   const userRef = db.doc(`users/${req.uid}`);
@@ -2118,7 +2158,14 @@ export async function executePaperTrade(req: TradeRequest, strategy: Strategy): 
      * sieht die zweite Transaktion die erste. Eine Order wird genau einmal
      * gebucht — außer der Aufrufer bucht ausdrücklich eine DIFFERENZ
      * (`aufstockung`, Nachlauf teilgefüllter Einstiege). */
-    if (req.brokerOrderId && req.aufstockung !== true) {
+    if (req.brokerOrderId && req.restNach !== undefined) {
+      /* Rest einer schließenden Order (24.12.): Hier sperrt nicht „gibt es
+       * schon einen Trade", sondern „stimmt der gebuchte Stand noch". */
+      const tranchen = await tx.get(userRef.collection('trades').where('brokerOrderId', '==', req.brokerOrderId));
+      const roh = tranchen.docs.map((d) => ({ qty: d.get('qty') as unknown, executedAt: d.get('executedAt') as unknown, restMenge: d.get('restMenge') as unknown }));
+      const pos = posSnap.exists ? (posSnap.data() as Position) : null;
+      if (!restBuchbar(req.restNach, req.side, roh, pos)) return { executed: false, reason: 'fill_schon_gebucht' };
+    } else if (req.brokerOrderId && req.aufstockung !== true) {
       const schon = await tx.get(
         userRef.collection('trades').where('brokerOrderId', '==', req.brokerOrderId).limit(1),
       );
