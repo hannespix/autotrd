@@ -505,6 +505,17 @@ describe('Morgen holt einen fehlenden Abendplan nach (21.10.)', () => {
     expect(abendStandErsetzen({ tag: '2026-12-22' }, '2026-12-21', 3)).toBe(false);
   });
 
+  it('ohne SPY-Kerze kein Plan: die Wanduhr als Kerzentag sperrte das Nachholen (Red-Team 24.12.)', () => {
+    const lauf = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../src/scheduled/umkehrLauf.ts'), 'utf8');
+    const abend = lauf.slice(lauf.indexOf('export async function runUmkehrAbend'), lauf.indexOf('export async function runUmkehrMorgen'));
+    expect(abend).toContain("const tag = kerzen.get('SPY')?.at(-1)?.date;");
+    const abbruch = abend.indexOf('if (!tag) {');
+    expect(abbruch).toBeGreaterThan(-1);
+    expect(abend.slice(abbruch, abbruch + 260)).toContain('return { konten: 0, signale: 0, symbole: symbole.length, fehlend };');
+    expect(abbruch).toBeLessThan(abend.indexOf('await planRef.set(voll);'));
+    expect(abbruch).toBeLessThan(abend.indexOf("await standSchreiben('abend', {"));
+  });
+
   it('Verdrahtung: die Konten-Schleife prüft den überholten Plan VOR dem Schreiben', () => {
     const lauf = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../src/scheduled/umkehrLauf.ts'), 'utf8');
     const abend = lauf.slice(lauf.indexOf('export async function runUmkehrAbend'), lauf.indexOf('export async function runUmkehrMorgen'));

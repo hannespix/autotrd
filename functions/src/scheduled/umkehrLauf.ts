@@ -1008,7 +1008,15 @@ export async function runUmkehrAbend(now = new Date()): Promise<{ konten: number
   const fehlend = symbole.length - kerzen.size;
   const signale = signaleAus(kerzen, universum);
   // Plan-Kennung: letzter Aktien-Kerzentag (SPY) — an Feiertagen der Vortag.
-  const tag = kerzen.get('SPY')?.at(-1)?.date ?? kerzenTag('stocks_us', now.getTime());
+  const tag = kerzen.get('SPY')?.at(-1)?.date;
+  /* Ohne SPY-Kerze ist der Kerzentag unbekannt. Die Wanduhr als Ersatz
+   * stempelte einen Plan aus alten oder fehlenden Kursen mit dem heutigen
+   * Tag, und der Morgen hielte ihn für aktuell. Nichts schreiben: Der
+   * vorhandene Plan bleibt älter, der Morgen holt ihn nach. */
+  if (!tag) {
+    logger.warn('Umkehr-Abendlauf: keine SPY-Kerze — Kerzentag unbekannt, kein Plan geschrieben');
+    return { konten: 0, signale: 0, symbole: symbole.length, fehlend };
+  }
 
   let geplant = 0;
   /* Öffentliche Zählung (20.11.): wie viele Konten überhaupt einen Kauf
