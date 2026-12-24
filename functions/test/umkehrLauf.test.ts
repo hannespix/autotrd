@@ -24,6 +24,7 @@ import {
   kryptoKerzeFrisch,
   kryptoStandErsetzen,
   planNachholenNoetig,
+  planUeberholt,
   kerzenFuerSignal,
   kerzenTag,
   kontoPlan,
@@ -485,6 +486,42 @@ describe('Morgen holt einen fehlenden Abendplan nach (21.10.)', () => {
     expect(planNachholenNoetig(undefined, '2026-10-21')).toBe(true);
     expect(planNachholenNoetig('2026-10-21', '2026-10-21')).toBe(false);
     expect(planNachholenNoetig('2026-10-20', null)).toBe(false); // ohne Kurse nichts erzwingen
+  });
+
+  it('ein NEUERER Abendplan gilt, auch wenn Yahoo morgens die gestrige Kerze (noch) nicht liefert (23.12.)', () => {
+    // 22.12. abends: 5 Käufe geplant. 23.12. 09:35 ET: jüngste SPY-Kerze war der 21.12.
+    expect(planNachholenNoetig('2026-12-22', '2026-12-21')).toBe(false);
+    expect(planNachholenNoetig('2027-01-04', '2026-12-31')).toBe(false); // Jahreswechsel
+    expect(planNachholenNoetig('2026-12-31', '2027-01-04')).toBe(true);
+  });
+
+  it('ein Abendlauf auf älteren Kerzen ersetzt weder Kontoplan noch öffentlichen Stand', () => {
+    expect(planUeberholt({ tag: '2026-12-22' }, '2026-12-21')).toBe(true);
+    expect(planUeberholt({ tag: '2026-12-22' }, '2026-12-22')).toBe(false); // gleicher Tag: neu rechnen erlaubt
+    expect(planUeberholt({ tag: '2026-12-21' }, '2026-12-22')).toBe(false);
+    expect(planUeberholt(undefined, '2026-12-22')).toBe(false);
+    expect(planUeberholt({ tag: 5 }, '2026-12-22')).toBe(false); // kaputter Stand blockiert nicht
+    expect(abendStandErsetzen({ tag: '2026-12-22' }, '2026-12-21', 0)).toBe(false);
+    expect(abendStandErsetzen({ tag: '2026-12-22' }, '2026-12-21', 3)).toBe(false);
+  });
+
+  it('ohne SPY-Kerze kein Plan: die Wanduhr als Kerzentag sperrte das Nachholen (Red-Team 24.12.)', () => {
+    const lauf = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../src/scheduled/umkehrLauf.ts'), 'utf8');
+    const abend = lauf.slice(lauf.indexOf('export async function runUmkehrAbend'), lauf.indexOf('export async function runUmkehrMorgen'));
+    expect(abend).toContain("const tag = kerzen.get('SPY')?.at(-1)?.date;");
+    const abbruch = abend.indexOf('if (!tag) {');
+    expect(abbruch).toBeGreaterThan(-1);
+    expect(abend.slice(abbruch, abbruch + 260)).toContain('return { konten: 0, signale: 0, symbole: symbole.length, fehlend };');
+    expect(abbruch).toBeLessThan(abend.indexOf('await planRef.set(voll);'));
+    expect(abbruch).toBeLessThan(abend.indexOf("await standSchreiben('abend', {"));
+  });
+
+  it('Verdrahtung: die Konten-Schleife prüft den überholten Plan VOR dem Schreiben', () => {
+    const lauf = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../src/scheduled/umkehrLauf.ts'), 'utf8');
+    const abend = lauf.slice(lauf.indexOf('export async function runUmkehrAbend'), lauf.indexOf('export async function runUmkehrMorgen'));
+    const wache = abend.indexOf('if (planUeberholt(alt, tag)) continue;');
+    expect(wache).toBeGreaterThan(abend.indexOf("(await planRef.get()).data() as UmkehrPlan"));
+    expect(wache).toBeLessThan(abend.indexOf('await planRef.set(voll);'));
   });
 
   it('Verdrahtung: Nachholen VOR der Konten-Schleife, Ergebnis im Herzschlag', () => {

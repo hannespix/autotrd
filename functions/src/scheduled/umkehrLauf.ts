@@ -950,7 +950,19 @@ export const PLAN_SUMMEN_MIN_KONTEN = 3;
  * für denselben Kerzentag kein einziges Konto neu geplant hat (pur).
  */
 export function abendStandErsetzen(alt: { tag?: unknown } | undefined, tag: string, geplant: number): boolean {
+  if (planUeberholt(alt, tag)) return false;
   return geplant > 0 || alt?.tag !== tag;
+}
+
+/**
+ * Gehört das vorhandene Ergebnis zu einem JÜNGEREN Kerzentag als der
+ * laufende Lauf (pur)? Yahoo lieferte am 23.12. um 09:35 ET die Kerze vom
+ * 22.12. nicht (abends davor war sie da): Der nachgeholte Lauf rechnete auf
+ * dem 21.12. und überschrieb fünf geplante Käufe. Tage sind YYYY-MM-DD,
+ * der Textvergleich ist also der Datumsvergleich.
+ */
+export function planUeberholt(alt: { tag?: unknown } | undefined, tag: string): boolean {
+  return typeof alt?.tag === 'string' && alt.tag > tag;
 }
 
 export function kryptoStandErsetzen(alt: { tag?: unknown; veraltet?: unknown } | undefined, tag: string, bearbeitet: number): boolean {
@@ -996,7 +1008,15 @@ export async function runUmkehrAbend(now = new Date()): Promise<{ konten: number
   const fehlend = symbole.length - kerzen.size;
   const signale = signaleAus(kerzen, universum);
   // Plan-Kennung: letzter Aktien-Kerzentag (SPY) — an Feiertagen der Vortag.
-  const tag = kerzen.get('SPY')?.at(-1)?.date ?? kerzenTag('stocks_us', now.getTime());
+  const tag = kerzen.get('SPY')?.at(-1)?.date;
+  /* Ohne SPY-Kerze ist der Kerzentag unbekannt. Die Wanduhr als Ersatz
+   * stempelte einen Plan aus alten oder fehlenden Kursen mit dem heutigen
+   * Tag, und der Morgen hielte ihn für aktuell. Nichts schreiben: Der
+   * vorhandene Plan bleibt älter, der Morgen holt ihn nach. */
+  if (!tag) {
+    logger.warn('Umkehr-Abendlauf: keine SPY-Kerze — Kerzentag unbekannt, kein Plan geschrieben');
+    return { konten: 0, signale: 0, symbole: symbole.length, fehlend };
+  }
 
   let geplant = 0;
   /* Öffentliche Zählung (20.11.): wie viele Konten überhaupt einen Kauf
@@ -1009,6 +1029,8 @@ export async function runUmkehrAbend(now = new Date()): Promise<{ konten: number
     try {
       const planRef = k.ref.collection('meta').doc('umkehrPlan');
       const alt = (await planRef.get()).data() as UmkehrPlan | undefined;
+      // Yahoo ließ die jüngste Kerze aus: Der vorhandene Plan ist neuer.
+      if (planUeberholt(alt, tag)) continue;
       // Derselbe Kerzentag ist schon gehandelt (Deploy-Anstoß vor 16:00 ET
       // rechnet auf gestrigen Kerzen): nicht mit ausgefuehrtAm = null
       // überschreiben, sonst handelte der nächste Morgen ihn ein zweites Mal.
@@ -1034,7 +1056,7 @@ export async function runUmkehrAbend(now = new Date()): Promise<{ konten: number
    * `kryptoStandErsetzen`. */
   const standAlt = (await getFirestore().doc('meta/umkehr').get()).get('abend') as { tag?: unknown } | undefined;
   if (!abendStandErsetzen(standAlt, tag, geplant)) {
-    logger.info(`Umkehr-Abendlauf: Kerzentag ${tag} schon gehandelt — Stand bleibt, kein Konto neu geplant`);
+    logger.info(`Umkehr-Abendlauf: Kerzentag ${tag} schon gehandelt oder überholt (Stand: ${String(standAlt?.tag ?? 'keiner')}) — Stand bleibt`);
     return { konten: 0, signale: signale.length, symbole: symbole.length, fehlend };
   }
   // Öffentlicher Stand: Signale sind Marktinformation (Katalog-Symbole),
@@ -1066,9 +1088,13 @@ async function letzterHandelstag(now: Date): Promise<string | null> {
   return kerzenFuerSignal('etf_regions', snap.bars, now.getTime()).at(-1)?.date ?? null;
 }
 
-/** Muss der Morgen den Abendplan nachholen? (pur) */
+/**
+ * Muss der Morgen den Abendplan nachholen? (pur) Nur, wenn der Plan ÄLTER
+ * ist als der letzte abgeschlossene Handelstag. Ist er jünger, fehlt die
+ * Kerze gerade bei Yahoo — der vorhandene Plan ist der richtige (23.12.).
+ */
 export function planNachholenNoetig(abendTag: string | null | undefined, letzterTag: string | null): boolean {
-  return letzterTag !== null && abendTag !== letzterTag;
+  return letzterTag !== null && (!abendTag || abendTag < letzterTag);
 }
 
 /** Abendplan nachholen, wenn er für den letzten abgeschlossenen Handelstag fehlt. */

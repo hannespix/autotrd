@@ -1,0 +1,43 @@
+# Experimente
+
+Register aller Änderungen an der Handelslogik, die erst gemessen werden.
+Kriterien stehen vor den Daten fest und werden nachträglich nicht geändert.
+Fehlschläge bleiben stehen.
+
+## Regeln
+
+- Jede Änderung an der Handelslogik läuft zuerst im Schatten. Echte Fehler
+  dürfen ohne Schatten behoben werden, wenn ein Test sie vor dem Fix belegt.
+- Vor dem Start stehen hier: Hypothese, Messgröße nach Kosten, Mindestmenge,
+  Enddatum, Erfolgs- und Abbruchkriterium.
+- Höchstens ein neues Experiment gleichzeitig je Messgröße.
+- Live nur, wenn alles zutrifft: mindestens 200 ausgewertete Signale über
+  mindestens 14 Tage, Daten aus der Zeit nach Festlegung der Regel, nach allen
+  Kosten besser als der Stand davor, Vorteil bleibt ohne den besten Tag und
+  ohne das beste Symbol, und ein getrennter Kritiker konnte es nicht
+  widerlegen. „Nicht handeln" ist ein zulässiges Ergebnis.
+
+## Laufende Messungen (Bestand, aus Code und MILESTONES übernommen)
+
+| Messung | Kriterien (Quelle) | Stand 24.12.2026 | Entscheidung |
+|---|---|---|---|
+| Sockel ohne Prozent-Marken (Gegenrechnung) | ≥20 Symbol-Wochen aus ≥8 Kalenderwochen, höchstens 10 % ohne Kurse, beide Rechnungen einig (`shared/src/sockelKontrafakt.ts`) | 11 Symbol-Wochen, 3 Kalenderwochen, `zu_wenig` | warten |
+| MK2: Positionsgröße auf Equity-Basis | ≥14 Tage, ≥20 Einstiege, Mehr-Investitionsgrad >10 pp, Kollisionen <10 %, Netto nicht schlechter, Owner-Freigabe (MILESTONES, MK) | letzter Scan: 0 Einstiege; die Summe über die Tage ist im öffentlichen Stand nicht ablesbar | warten |
+| MK3: Grenzfall-Schattenbuch | n≥40, ≥14 Tage, ≥2 Regime, Profitfaktor nach Kosten ≥1,2, feeShare ≤0,5 (MILESTONES, MK) | nicht gestartet | warten |
+| KI-Gewicht | ≥40 wirksame Fälle (`shared/src/kiBewertung.ts`) | 0 wirksame von 611 Fällen | warten |
+
+## Neue Experimente
+
+Am 24.12.2026 wurde keines gestartet. Die Umkehr-Strategie (RSI-2) steht in den
+veröffentlichten Zahlen in allen Klassen mit genug Trades im Minus (Kante je
+Dollar: US-Aktien −0,86 % bei n=57, Sektor-ETFs −1,35 % bei n=46, Regionen-ETFs
+−2,81 % bei n=17, Themen-ETFs −1,12 % bei n=15, Krypto −3,63 % bei n=17). Die
+Trades sind keine unabhängigen Fälle, weil mehrere Konten dasselbe Signal
+handeln. Zudem war die Ausführung fehlerhaft, siehe unten. Ein Experiment auf
+dieser Messung wäre nicht deutbar.
+
+## Fehlerbehebungen, die Messungen berühren
+
+| Datum | Fehler | Folge für die Messung |
+|---|---|---|
+| 24.12.2026 | Der Umkehr-Morgenlauf ersetzte einen gültigen Abendplan durch einen älteren, wenn Yahoo die gestrige Kerze nicht lieferte. | Am 23.12. fielen 5 geplante Käufe aus. Für diesen Tag fehlen Trades in der Umkehr-Statistik. |
