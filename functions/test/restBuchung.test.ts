@@ -107,9 +107,23 @@ describe('Rest einer schließenden Order wird als Differenz gebucht', () => {
 
   it('eine NEUE Position desselben Symbols wird vom alten Rest nicht verkleinert', async () => {
     await verkauf(6);
-    buch.pos = { ...buch.pos, qty: 50, openedAt: '2026-12-22T15:30:00.000Z' };
+    buch.pos = { ...buch.pos, openedAt: '2026-12-22T15:30:00.000Z' }; // gleiche Menge, nur neuer
     expect(await verkauf(21, { restNach: 6 })).toMatchObject({ executed: false, reason: 'fill_schon_gebucht' });
-    expect(buch.pos).toMatchObject({ qty: 50 });
+    expect(buch.pos).toMatchObject({ qty: 27 });
+  });
+
+  it('nach einer Depot-Übernahme steckt der Rest schon im Buch — nicht noch einmal buchen', async () => {
+    await verkauf(6);
+    buch.pos = { ...buch.pos, qty: 6 }; // Broker-Bestand übernommen, openedAt bleibt alt
+    expect(await verkauf(21, { restNach: 6 })).toMatchObject({ executed: false, reason: 'fill_schon_gebucht' });
+    expect(buch.pos).toMatchObject({ qty: 6 });
+  });
+
+  it('drei Tranchen hintereinander', async () => {
+    await verkauf(6);
+    expect((await verkauf(10, { restNach: 6 })).executed).toBe(true);
+    expect((await verkauf(11, { restNach: 16 })).executed).toBe(true);
+    expect(buch.pos).toMatchObject({ qty: 6 });
   });
 
   it('ohne Position eröffnet ein Rest nichts', async () => {
@@ -132,5 +146,9 @@ describe('Quelltext-Wächter: fillSync reicht den gebuchten Stand durch', () => 
   it('nur schließend und nur, wenn schon eine Tranche gebucht ist', () => {
     const sync = readFileSync(join(import.meta.dirname, '../src/scheduled/fillSync.ts'), 'utf8');
     expect(sync).toContain('...(schliesst && schon > 0 ? { restStorniert: true, restNach: schon } : {}),');
+  });
+  it('der Nachlauf offener Orders bucht den Rest einer schließenden Order genauso', () => {
+    const broker = readFileSync(join(import.meta.dirname, '../src/core/broker.ts'), 'utf8');
+    expect(broker).toContain('...(!eroeffnend && gebucht > 0 ? { restStorniert: true, restNach: gebucht } : {}),');
   });
 });

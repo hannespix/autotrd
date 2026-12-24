@@ -1820,6 +1820,8 @@ export async function bucheOffeneOrders(uid: string, strategy: Strategy): Promis
             ...(eroeffnend
               ? { aufstockung: true, ...(d.side === 'sell' ? { openShort: true } : {}) }
               : { restStorniert: endzustand, riskExit: 'exit_nachlauf' }),
+            // Rest einer schon teilgebuchten schließenden Order (24.12.) — wie in fillSync.
+            ...(!eroeffnend && gebucht > 0 ? { restStorniert: true, restNach: gebucht } : {}),
           },
           strategy,
         ).catch((err: unknown) => ({
@@ -2096,17 +2098,26 @@ export async function bucheUnverbuchteFills(
  * die Differenz gerechnet hat, und die Position dieselbe ist: offen, in der
  * Richtung, die diese Order schließt, und eröffnet VOR der ersten Tranche.
  * Eine später neu eröffnete Position gehört nicht zu dieser Order.
+ *
+ * Und die Position muss noch genau die Menge haben, die die letzte Tranche
+ * hinterlassen hat (`restMenge`; Red-Team 24.12.): Übernimmt der Nutzer
+ * dazwischen das Depot, steckt der Rest-Verkauf schon in Menge und Bargeld —
+ * ihn dann noch zu buchen, zählte ihn doppelt. Jede andere Änderung
+ * (Nachkauf, Teilverkauf) macht die Differenz ebenso unsicher.
  */
 export function restBuchbar(
   restNach: number | undefined,
   side: 'buy' | 'sell',
-  tranchen: ReadonlyArray<{ qty: unknown; executedAt: unknown }>,
-  pos: Pick<Position, 'side' | 'openedAt'> | null,
+  tranchen: ReadonlyArray<{ qty: unknown; executedAt: unknown; restMenge: unknown }>,
+  pos: Pick<Position, 'side' | 'openedAt' | 'qty'> | null,
 ): boolean {
   if (restNach === undefined || !(restNach > 0) || pos === null || tranchen.length === 0) return false;
   if ((pos.side === 'short') !== (side === 'buy')) return false;
   const gebucht = tranchen.reduce((a, t) => a + (typeof t.qty === 'number' ? t.qty : Number.NaN), 0);
   if (!(Math.abs(gebucht - restNach) <= 1e-6)) return false;
+  // Fehlt `restMenge`, hatte die Tranche ganz geschlossen → NaN → nie buchbar.
+  const uebrig = Math.min(...tranchen.map((t) => (typeof t.restMenge === 'number' ? t.restMenge : Number.NaN)));
+  if (!(Math.abs(uebrig - pos.qty) <= 1e-6)) return false;
   const eroeffnet = Date.parse(pos.openedAt);
   return tranchen.every((t) => eroeffnet <= Date.parse(String(t.executedAt)));
 }
@@ -2151,7 +2162,7 @@ export async function executePaperTrade(req: TradeRequest, strategy: Strategy): 
       /* Rest einer schließenden Order (24.12.): Hier sperrt nicht „gibt es
        * schon einen Trade", sondern „stimmt der gebuchte Stand noch". */
       const tranchen = await tx.get(userRef.collection('trades').where('brokerOrderId', '==', req.brokerOrderId));
-      const roh = tranchen.docs.map((d) => ({ qty: d.get('qty') as unknown, executedAt: d.get('executedAt') as unknown }));
+      const roh = tranchen.docs.map((d) => ({ qty: d.get('qty') as unknown, executedAt: d.get('executedAt') as unknown, restMenge: d.get('restMenge') as unknown }));
       const pos = posSnap.exists ? (posSnap.data() as Position) : null;
       if (!restBuchbar(req.restNach, req.side, roh, pos)) return { executed: false, reason: 'fill_schon_gebucht' };
     } else if (req.brokerOrderId && req.aufstockung !== true) {
