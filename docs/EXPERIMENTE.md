@@ -41,4 +41,4 @@ dieser Messung wäre nicht deutbar.
 | Datum | Fehler | Folge für die Messung |
 |---|---|---|
 | 24.12.2026 | Der Umkehr-Morgenlauf ersetzte einen gültigen Abendplan durch einen älteren, wenn Yahoo die gestrige Kerze nicht lieferte. | Am 23.12. fielen 5 geplante Käufe aus. Für diesen Tag fehlen Trades in der Umkehr-Statistik. |
-| 24.12.2026 | Füllte eine schließende Order nach dem ersten Teilfill weiter, buchte `fillSync` den Rest nicht. | Am 22.12. blieben im Buch 2 AGL und 21 CLYM zu viel stehen. Verkaufserlös und Ergebnis dieser Stücke fehlen in der Sockel-Statistik. |
+| 24.12.2026 | Füllte eine schließende Order nach dem ersten Teilfill weiter, buchte `fillSync` den Rest nicht. | Am 22.12. blieben dadurch bei zwei Werten zu viele Stücke im Buch stehen. Verkaufserlös und Ergebnis dieser Stücke fehlen in der Sockel-Statistik. |
