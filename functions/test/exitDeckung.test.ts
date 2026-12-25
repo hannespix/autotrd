@@ -75,9 +75,11 @@ describe('Quelltext-Wächter: reine Messung, kein Tor', () => {
     expect(sync.slice(i, i + 900)).toContain('continue;');
   });
 
-  it('routeOrder meldet eine Rest-Zusicherung auf einer Order, die noch kein Endzustand ist', () => {
+  it('routeOrder gibt auf einer Order, die noch kein Endzustand ist, KEINE Rest-Zusicherung (Fix 25.12. der Messung vom 07.12.)', () => {
     const routing = lies('core', 'orderRouting.ts');
     expect(routing).toContain('if (!ORDER_ENDZUSTAENDE.has(stand.status)) {');
-    expect(routing).toContain('kein Endzustand); Buch rechnet mit totem Rest');
+    expect(routing).toContain('KEINE Rest-Zusicherung (ganze Position wird geschlossen)');
+    // die alte Messung („Buch rechnet mit totem Rest") ist ersetzt, nicht ergänzt
+    expect(routing).not.toContain('Buch rechnet mit totem Rest');
   });
 });
