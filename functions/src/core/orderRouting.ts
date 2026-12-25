@@ -373,6 +373,11 @@ export interface OffeneOrderVermerk {
 }
 
 /** Endzustände einer Order — danach ändert sich `filled_qty` nicht mehr. */
+/** Nachfragen nach einem angenommenen Storno einer SCHLIESSENDEN Order (je ~300 ms). */
+export const SCHLIESSEND_STORNO_NACHFRAGEN = 12;
+/** … und nie länger als diese Frist insgesamt (Wanduhr) — wie `STORNO_WARTE_FRIST_MS`. */
+export const SCHLIESSEND_STORNO_FRIST_MS = 4000;
+
 export const ORDER_ENDZUSTAENDE = new Set(['filled', 'canceled', 'expired', 'rejected', 'done_for_day']);
 
 /**
@@ -777,24 +782,64 @@ export async function routeOrder(
           // derselbe Race, den der `nicht_stornierbar`-Zweig direkt
           // darunter schon ernst nimmt). Deshalb IMMER frisch nachfragen
           // und die dabei gemeldete Menge buchen statt der eingefrorenen.
-          const stand = await alpacaOrderAbfragen(
+          let stand = await alpacaOrderAbfragen(
             verbindung.mode,
             order.id,
             verbindung.schluessel,
             fetchImpl,
           );
+          /* BEFUND 25.12. (Messung #590, bestätigt am 22.12.): Alpaca bestätigt
+           * den Storno zuerst nur als `pending_cancel` — der Rest kann noch
+           * füllen. Wer `restStorniert: true` auf eine lebende Order gibt,
+           * lässt das Buch mit einem Rest rechnen, den der Broker längst
+           * verkauft hat: AGL 13 von 15 und CLYM 6 von 33 wurden gebucht,
+           * beim Broker füllten danach 15 bzw. 27 — Buch 2/27 gegen Broker
+           * 0/6, drei Tage Abgleich-Sperre. Deshalb bis zum ENDZUSTAND
+           * nachfragen (wie `schutzAufheben`/`einstiegsRestStornieren`) und
+           * die dort gemeldete Endmenge buchen. */
+          const stornoStart = Date.now();
+          for (
+            let nachfrage = 1;
+            stand && !ORDER_ENDZUSTAENDE.has(stand.status) && nachfrage < SCHLIESSEND_STORNO_NACHFRAGEN;
+            nachfrage += 1
+          ) {
+            const pauseMs = warteOpts.pauseMs ?? 300;
+            if (pauseMs > 0) await new Promise<void>((r) => setTimeout(r, pauseMs));
+            /* Frist auf der WANDUHR (Red-Team 25.12., F1): Jede Nachfrage hat
+             * für sich 15 s Timeout — ohne Gesamtfrist hielte ein hängender
+             * Broker einen Exit minutenlang auf und sprengte den Puls (55 s).
+             * Dieselbe Regel wie `warteAufStornoEnde`. */
+            const rest = SCHLIESSEND_STORNO_FRIST_MS - (Date.now() - stornoStart);
+            if (rest <= 0) break;
+            const neuer = await Promise.race([
+              alpacaOrderAbfragen(verbindung.mode, order.id, verbindung.schluessel, fetchImpl).catch(
+                () => undefined,
+              ),
+              new Promise<'zeit'>((r) => setTimeout(() => r('zeit'), rest)),
+            ]);
+            if (neuer === 'zeit') break;
+            // Nachfrage scheitert: der letzte gute Stand bleibt; 404 (`null`)
+            // heißt „Order weg" und beendet die Schleife.
+            if (neuer === undefined) continue;
+            if (neuer === null) break;
+            stand = neuer;
+          }
           if (stand && stand.filledQty > 0 && stand.filledAvgPreis > 0) {
-            /* MESSUNG (07.12.): `restStorniert: true` sagt dem Buch, der Rest
-             * der Order fülle nie mehr. Das gilt erst im ENDZUSTAND; Alpaca
-             * bestätigt einen Storno aber zuerst nur (`pending_cancel`), und
-             * dann kann der Rest noch füllen — das Buch behielte Stücke, die
-             * der Broker verkauft hat (Fehlbestand, später Short). Ob das in
-             * der Praxis vorkommt, ist ungemessen: Wird die Zusicherung auf
-             * einen noch lebenden Rest gegeben, steht es jetzt im Log. */
             if (!ORDER_ENDZUSTAENDE.has(stand.status)) {
+              /* Auch nach dem Warten nicht im Endzustand: KEINE Zusicherung.
+               * `schlussMenge` schließt dann die GANZE Position — eine zu
+               * große Buchung (Fehler in den Zahlen) statt eines Buch-Rests,
+               * den der Broker womöglich längst verkauft hat (Fehler mit
+               * Richtung, s. Blockkommentar oben). */
               logger.warn(
-                `routeOrder ${auftrag.symbol}: schließender Teilfill ${stand.filledQty} von ${auftrag.qty} — Rest-Storno angenommen, Order ${order.id} aber im Zustand ${stand.status} (kein Endzustand); Buch rechnet mit totem Rest`,
+                `routeOrder ${auftrag.symbol}: schließender Teilfill ${stand.filledQty} von ${auftrag.qty} — Rest-Storno angenommen, Order ${order.id} aber nach ${SCHLIESSEND_STORNO_NACHFRAGEN} Nachfragen noch im Zustand ${stand.status}; KEINE Rest-Zusicherung (ganze Position wird geschlossen)`,
               );
+              return {
+                ausgefuehrt: true,
+                fillPreis: stand.filledAvgPreis,
+                fillMenge: stand.filledQty,
+                brokerOrderId: order.id,
+              };
             }
             return {
               ausgefuehrt: true,

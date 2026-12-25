@@ -33,6 +33,8 @@ import {
   brokerVerbindung,
   brokerVerbindungLesend,
   routeOrder,
+  SCHLIESSEND_STORNO_FRIST_MS,
+  SCHLIESSEND_STORNO_NACHFRAGEN,
   SCHREIBWEISE_V,
   vergissAssets,
   vergissKillSwitch,
@@ -1499,5 +1501,136 @@ describe('warteAufFill — teilfillAbwarten', () => {
     const r = await warteAufFill('paper', 'o1', SCHLUESSEL, SCHNELL, f);
     expect(r?.qty).toBe(5);
     expect(f).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * Befund 25.12. (Messung #590, Vorfall 22.12.): Der Storno einer teilgefüllten
+ * SCHLIESSENDEN Order wird von Alpaca zuerst nur bestätigt (`pending_cancel`) —
+ * der Rest füllt dann oft noch. AGL (13 von 15) und CLYM (6 von 33) wurden mit
+ * der Zwischenmenge UND der Zusicherung „Rest tot" gebucht; beim Broker füllte
+ * der Rest danach, das Buch behielt 2 bzw. 27 Stück: drei Tage Abgleich-Sperre.
+ * Die Zusicherung gilt jetzt erst im ENDZUSTAND, und die Endmenge wird gebucht.
+ */
+describe('Befund 25.12.: Rest-Storno einer SCHLIESSENDEN Order — Zusicherung erst im Endzustand', () => {
+  const verbindung = { mode: 'paper' as const, schluessel: SCHLUESSEL };
+  const schliessend = {
+    uid: 'u1',
+    symbol: 'CLYM',
+    side: 'sell' as const,
+    qty: 33,
+    laufId: 'momentum-9',
+    schliessend: true,
+  };
+  const teil = (status: string, q: string) => ({
+    body: { id: 'o1', status, filled_qty: q, filled_avg_price: '11.5' },
+  });
+
+  it('pending_cancel füllt noch nach → die ENDMENGE wird gebucht, nicht die Zwischenmenge', async () => {
+    const f = antwortFolge(
+      { body: { id: 'o1', status: 'accepted' } },
+      teil('partially_filled', '6'), // Poll im Wartefenster
+      { body: {} }, // DELETE angenommen
+      teil('pending_cancel', '6'), // erste Nachfrage: Rest lebt noch
+      teil('pending_cancel', '6'),
+      teil('canceled', '33'), // Endzustand: der Rest hat vor dem Storno gefüllt
+    );
+    const r = await routeOrder(verbindung, schliessend, f, SCHNELL);
+    expect(r).toEqual({
+      ausgefuehrt: true,
+      fillPreis: 11.5,
+      fillMenge: 33,
+      brokerOrderId: 'o1',
+      restStorniert: true,
+    });
+  });
+
+  it('Endzustand mit echter Teilmenge → Zusicherung gilt weiter (der Rest ist wirklich tot)', async () => {
+    const f = antwortFolge(
+      { body: { id: 'o1', status: 'accepted' } },
+      teil('partially_filled', '6'),
+      { body: {} },
+      teil('pending_cancel', '6'),
+      teil('canceled', '9'),
+    );
+    const r = await routeOrder(verbindung, schliessend, f, SCHNELL);
+    expect(r.fillMenge).toBe(9);
+    expect(r.restStorniert).toBe(true);
+  });
+
+  it('Order bleibt auch nach allen Nachfragen lebendig → KEINE Zusicherung (ganze Position wird geschlossen)', async () => {
+    const f = antwortFolge(
+      { body: { id: 'o1', status: 'accepted' } },
+      teil('partially_filled', '6'),
+      { body: {} },
+      teil('pending_cancel', '6'), // bleibt bis zum Schluss
+    );
+    const r = await routeOrder(verbindung, schliessend, f, SCHNELL);
+    expect(r.ausgefuehrt).toBe(true);
+    expect(r.fillMenge).toBe(6);
+    expect(r.restStorniert).toBeUndefined();
+    // POST + Poll-Fenster (versuche 2 → 1 GET reicht für partially) + DELETE
+    // + genau SCHLIESSEND_STORNO_NACHFRAGEN Nachfragen — nicht unbegrenzt.
+    const gets = f.mock.calls.filter((c) => ((c[1] as RequestInit | undefined)?.method ?? 'GET') === 'GET').length;
+    // 1 Poll im Fenster + 1 erste Nachfrage + (N − 1) weitere = N + 1 — es wird
+    // wirklich bis zur Grenze gefragt (Untergrenze), und nicht darüber.
+    expect(gets).toBe(1 + SCHLIESSEND_STORNO_NACHFRAGEN);
+  });
+
+  it('Nachfrage hängt (Broker antwortet nicht) → Gesamtfrist auf der Wanduhr, Exit wird nicht minutenlang aufgehalten', async () => {
+    vi.useFakeTimers();
+    try {
+      let get = 0;
+      const f = vi.fn(async (_url: string, init?: RequestInit) => {
+        const antwort = (b: unknown): Response =>
+          ({ ok: true, status: 200, text: async () => JSON.stringify(b) }) as unknown as Response;
+        if (init?.method === 'DELETE') return antwort({});
+        if (init?.method === 'POST') return antwort({ id: 'o1', status: 'accepted' });
+        get += 1;
+        if (get === 1) return antwort({ id: 'o1', status: 'partially_filled', filled_qty: '6', filled_avg_price: '11.5' });
+        if (get <= 3) return antwort({ id: 'o1', status: 'pending_cancel', filled_qty: '6', filled_avg_price: '11.5' });
+        return new Promise<Response>(() => undefined); // hängt für immer (ab der 3. Nachfrage der Schleife)
+      });
+      const p = routeOrder(verbindung, schliessend, f, { versuche: 2, pauseMs: 300 });
+      await vi.advanceTimersByTimeAsync(SCHLIESSEND_STORNO_FRIST_MS + 2000);
+      const r = await p;
+      expect(get).toBe(4); // die hängende Nachfrage wurde wirklich erreicht
+      expect(r.fillMenge).toBe(6);
+      expect(r.restStorniert).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('Nachfrage wirft mittendrin → es wird weiter gefragt, der Endzustand zählt', async () => {
+    let get = 0;
+    const f = vi.fn(async (_url: string, init?: RequestInit) => {
+      const methode = init?.method ?? 'GET';
+      const antwort = (b: unknown): Response =>
+        ({ ok: true, status: 200, text: async () => JSON.stringify(b) }) as unknown as Response;
+      if (init?.method === 'DELETE') return antwort({});
+      if (methode === 'POST') return antwort({ id: 'o1', status: 'accepted' });
+      get += 1; // nur GET-Nachfragen
+      if (get === 1) return antwort({ id: 'o1', status: 'partially_filled', filled_qty: '6', filled_avg_price: '11.5' });
+      if (get === 2) return antwort({ id: 'o1', status: 'pending_cancel', filled_qty: '6', filled_avg_price: '11.5' });
+      if (get === 3) throw new TypeError('fetch failed');
+      return antwort({ id: 'o1', status: 'canceled', filled_qty: '33', filled_avg_price: '11.5' });
+    });
+    const r = await routeOrder(verbindung, schliessend, f, SCHNELL);
+    expect(r.fillMenge).toBe(33);
+    expect(r.restStorniert).toBe(true);
+  });
+
+  it('Order wird während des Wartens unauffindbar (404) → sicherer Fallback, keine Zusicherung', async () => {
+    const f = antwortFolge(
+      { body: { id: 'o1', status: 'accepted' } },
+      teil('partially_filled', '6'),
+      { body: {} },
+      teil('pending_cancel', '6'),
+      { ok: false, status: 404, body: '' },
+    );
+    const r = await routeOrder(verbindung, schliessend, f, SCHNELL);
+    expect(r.fillMenge).toBe(6);
+    expect(r.restStorniert).toBeUndefined();
   });
 });
