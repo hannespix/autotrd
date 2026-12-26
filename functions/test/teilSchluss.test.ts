@@ -222,6 +222,12 @@ describe('Wächter: wer darf den Rest für tot erklären', () => {
     // Fällt dieses Storno weg, ist die Zusicherung falsch — und der Rest im
     // Buch wäre wieder eine geladene Waffe.
     expect(stop).toMatch(/if \(stand\.status === 'partially_filled'\) \{\s*\n\s*await alpacaOrderStornieren\(/);
+    // Und ein angenommener Storno genügt nicht (26.12.): erst abwarten,
+    // dann melden. Verhalten: schutzStop.test.ts „teilgefüllter Stop".
+    const pflege = stop.slice(stop.indexOf('export async function pflegeSchutz'));
+    const teil = pflege.slice(pflege.indexOf("if (stand.status === 'partially_filled') {"));
+    expect(teil.indexOf('await warteAufStornoEnde(')).toBeGreaterThan(0);
+    expect(teil.indexOf('await warteAufStornoEnde(')).toBeLessThan(teil.indexOf("stand: 'gefuellt'"));
   });
 
   it('schutzAufheben sichert den Rest NUR bei verifiziertem Endzustand zu (Drift-Paket 08.10.)', () => {

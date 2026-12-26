@@ -1395,9 +1395,10 @@ async function executeUserTrades(
                   assetClass: cls,
                   brokerOrderId: befund.orderId,
                   /* Die EINZIGE Stelle, die das zusichern darf: `pflegeSchutz`
-                   * storniert den Rest der Stop-Order selbst, bevor es den
-                   * gefüllten Teil meldet — beim Broker bleibt danach genau
-                   * die Restmenge liegen. Nur deshalb darf das Buch die
+                   * storniert den Rest der Stop-Order selbst und wartet den
+                   * Endzustand ab, bevor es den Teil meldet — beim Broker
+                   * bleibt danach genau die Restmenge liegen. (Hängt der
+                   * Storno länger, bucht `fillSync` einen weiteren Fill nach.) Nur deshalb darf das Buch die
                    * Position verkleinern statt sie zu schließen; überall
                    * sonst lebt die schließende Order weiter und ein Rest im
                    * Buch würde eine zweite Verkaufsorder auslösen. */

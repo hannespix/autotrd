@@ -919,8 +919,9 @@ export type SchutzBefund =
  * Verbesserung ersetzen.
  *
  * Teilausführung wird wie eine Ausführung behandelt: Der Rest der Order
- * wird storniert, der gefüllte Teil gebucht; die verbleibenden Stücke
- * sichert bis zum nächsten Einstieg wieder die Engine allein. Das ist die
+ * wird storniert, der Endzustand abgewartet (höchstens
+ * `STORNO_WARTE_FRIST_MS`) und der gefüllte Teil gebucht; die verbleibenden
+ * Stücke sichert bis zum nächsten Einstieg wieder die Engine allein. Das ist die
  * ehrlich einfache Variante — eine kumulative Teilfill-Buchhaltung wäre
  * eine eigene Statusmaschine, und genau die kommt erst mit der
  * Bracket-Vollstufe.
@@ -934,6 +935,7 @@ export async function pflegeSchutz(
   klasse: string | null,
   laufId: string,
   fetchImpl: FetchLike = fetch,
+  warte: { versuche?: number; pauseMs?: number } = {},
 ): Promise<SchutzBefund> {
   // Sockel: nur die Notbremse (Task 29) — dieselbe Weiche wie in schutzAnlegen.
   if (pos.core === true) risk = sockelRisk();
@@ -987,19 +989,46 @@ export async function pflegeSchutz(
     }
 
     if (stand && stand.filledQty > 0 && stand.filledAvgPreis > 0) {
-      if (stand.status === 'partially_filled') {
-        await alpacaOrderStornieren(
-          verbindung.mode,
-          schutz.orderId,
-          verbindung.schluessel,
-          fetchImpl,
-        ).catch(() => 'weg' as const);
+      /* Teilgefüllt: Rest stornieren und den ENDZUSTAND abwarten (26.12.).
+       * Der Scan bucht den gemeldeten Fill mit `restStorniert: true`. Alpaca
+       * bestätigt einen Storno aber zuerst nur (`pending_cancel`), und bis
+       * dahin kann der Rest noch füllen — so entstand am 22.12. in
+       * `routeOrder` der Fehlbestand. Auch ein gescheiterter Storno galt hier
+       * als „Rest ist tot".
+       *
+       * Lebt die Order nach der Frist noch, wird der letzte Stand gemeldet:
+       * Der Rest bleibt im Buch, und füllt er doch, bucht `fillSync` die
+       * Differenz (`restNach`, 24.12.). Die Meldung zu vertagen wäre
+       * schlechter (Red-Team 26.12.): Der Exit-Check direkt danach käme über
+       * `schutzAufheben` ohne Zusicherung zum vollen Schluss, und die
+       * Reststücke lägen ohne Buch und Stop beim Broker. */
+      let endstand = stand;
+      if (stand.status === 'partially_filled' || stand.status === 'pending_cancel') {
+        if (stand.status === 'partially_filled') {
+          await alpacaOrderStornieren(
+            verbindung.mode,
+            schutz.orderId,
+            verbindung.schluessel,
+            fetchImpl,
+          ).catch((err: unknown) => {
+            logger.warn(`pflegeSchutz ${uid} ${symbol}: Storno des Stop-Rests gescheitert`, err);
+          });
+        }
+        const ende = await warteAufStornoEnde(verbindung, uid, symbol, schutz.orderId, fetchImpl, warte);
+        if (ende.art === 'offen') {
+          logger.warn(`pflegeSchutz ${uid} ${symbol}: Stop teilgefüllt, Storno des Rests nicht bestätigt — einen weiteren Fill bucht fillSync nach`);
+        }
+        // „weg" (404): Die Order gibt es nicht mehr, der letzte bekannte Teil zählt.
+        const letzter = ende.art === 'weg' ? null : ende.stand;
+        if (letzter !== null && letzter.filledQty > 0 && letzter.filledAvgPreis > 0) endstand = letzter;
       }
-      await posRef(uid, symbol).set({ schutz: null }, { merge: true });
+      // `update`, nicht `set(merge)`: Schließt der Puls die Position während
+      // des Wartens, entstünde sonst ein Geister-Dokument nur mit `schutz`.
+      await posRef(uid, symbol).update({ schutz: null }).catch(() => undefined);
       return {
         stand: 'gefuellt',
-        fillPreis: stand.filledAvgPreis,
-        fillQty: stand.filledQty,
+        fillPreis: endstand.filledAvgPreis,
+        fillQty: endstand.filledQty,
         orderId: schutz.orderId,
         /* Die beim Anlegen festgehaltene Marke. Fehlt sie (Altbestand,
          * adoptierte Fremd-Order), bleibt es beim bisherigen Etikett — nie
