@@ -19,12 +19,12 @@ Fehlschläge bleiben stehen.
 
 ## Laufende Messungen (Bestand, aus Code und MILESTONES übernommen)
 
-| Messung | Kriterien (Quelle) | Stand 24.12.2026 | Entscheidung |
+| Messung | Kriterien (Quelle) | Stand 26.12.2026 | Entscheidung |
 |---|---|---|---|
 | Sockel ohne Prozent-Marken (Gegenrechnung) | ≥20 Symbol-Wochen aus ≥8 Kalenderwochen, höchstens 10 % ohne Kurse, beide Rechnungen einig (`shared/src/sockelKontrafakt.ts`) | 11 Symbol-Wochen, 3 Kalenderwochen, `zu_wenig` | warten |
 | MK2: Positionsgröße auf Equity-Basis | ≥14 Tage, ≥20 Einstiege, Mehr-Investitionsgrad >10 pp, Kollisionen <10 %, Netto nicht schlechter, Owner-Freigabe (MILESTONES, MK) | letzter Scan: 0 Einstiege; die Summe über die Tage ist im öffentlichen Stand nicht ablesbar | warten |
 | MK3: Grenzfall-Schattenbuch | n≥40, ≥14 Tage, ≥2 Regime, Profitfaktor nach Kosten ≥1,2, feeShare ≤0,5 (MILESTONES, MK) | nicht gestartet | warten |
-| KI-Gewicht | ≥40 wirksame Fälle (`shared/src/kiBewertung.ts`) | 0 wirksame von 611 Fällen | warten |
+| KI-Gewicht | ≥40 wirksame Fälle (`shared/src/kiBewertung.ts`) | 0 wirksame von 636 Fällen | warten |
 
 ## Neue Experimente
 
@@ -36,9 +36,15 @@ Trades sind keine unabhängigen Fälle, weil mehrere Konten dasselbe Signal
 handeln. Zudem war die Ausführung fehlerhaft, siehe unten. Ein Experiment auf
 dieser Messung wäre nicht deutbar.
 
+26.12.2026: wieder keines. Seit dem letzten Eintrag gab es nur den
+verkürzten Handelstag am 24.12.; an der Lage der Umkehr-Messung ändert das
+nichts.
+
 ## Fehlerbehebungen, die Messungen berühren
 
 | Datum | Fehler | Folge für die Messung |
 |---|---|---|
 | 24.12.2026 | Der Umkehr-Morgenlauf ersetzte einen gültigen Abendplan durch einen älteren, wenn Yahoo die gestrige Kerze nicht lieferte. | Am 23.12. fielen 5 geplante Käufe aus. Für diesen Tag fehlen Trades in der Umkehr-Statistik. |
 | 24.12.2026 | Füllte eine schließende Order nach dem ersten Teilfill weiter, buchte `fillSync` den Rest nicht. | Am 22.12. blieben dadurch bei zwei Werten zu viele Stücke im Buch stehen. Verkaufserlös und Ergebnis dieser Stücke fehlen in der Sockel-Statistik. |
+| 25.12.2026 | `routeOrder` gab den Rest einer teilgefüllten Verkaufsorder als storniert aus, während der Storno noch lief (#594). | Ursache des Fehlbestands vom 22.12.; ab dem 25.12. wird die Endmenge gebucht. |
+| 26.12.2026 | Derselbe Fehler in der Schutz-Stop-Pflege des Scans: Ein teilgefüllter Stop wurde mit der Menge vor dem Storno gebucht, auch wenn danach noch Stücke füllten. | Beim Lesen des Codes gefunden, kein Fall aus dem Betrieb bekannt. Messungen bleiben unverändert. |

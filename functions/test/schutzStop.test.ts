@@ -222,7 +222,7 @@ describe('pflegeSchutz (Scan-Takt: buchen, neu anlegen, nachziehen)', () => {
       orderId: 'alt1',
       quelle: 'einstand',
     });
-    expect(setzt).toHaveBeenCalledWith({ schutz: null }, { merge: true });
+    expect(setzt).toHaveBeenCalledWith({ schutz: null });
   });
 
   it('ausgelöster Stop mit festgehaltener Trailing-Marke → trailing', () => {
@@ -290,6 +290,71 @@ describe('pflegeSchutz (Scan-Takt: buchen, neu anlegen, nachziehen)', () => {
     expect(b.stand).toBe('ok');
     expect(setzt).not.toHaveBeenCalled();
     expect(f).toHaveBeenCalledTimes(1); // nur der Status-GET, kein PATCH
+  });
+
+  /**
+   * Teilfill des Stops (26.12.) — derselbe Fehler wie in `routeOrder` am
+   * 22.12.: Alpaca bestätigt einen Storno zuerst nur (`pending_cancel`), der
+   * Rest kann danach noch füllen. Gemeldet wird deshalb die ENDMENGE nach dem
+   * Abwarten, nicht die Momentaufnahme davor.
+   */
+  describe('teilgefüllter Stop: gemeldet wird die Endmenge', () => {
+    const teil = (status: string, menge: string, preis = '98.9') => ({
+      body: { id: 'alt1', status, filled_qty: menge, filled_avg_price: preis },
+    });
+    const pflege = (f: ReturnType<typeof folge>, warte = { pauseMs: 0 }) =>
+      pflegeSchutz(VERBINDUNG, 'u1', 'AAPL', POS, RISK, 'stocks_us', 'scan1', f as never, warte);
+
+    it('Rest füllt während des Stornos → gebucht wird die Endmenge', async () => {
+      const f = folge(
+        teil('partially_filled', '4'),
+        { status: 204 },
+        teil('pending_cancel', '4'),
+        teil('filled', '10', '98.7'),
+      );
+      expect(await pflege(f)).toMatchObject({ stand: 'gefuellt', fillQty: 10, fillPreis: 98.7 });
+      expect(setzt).toHaveBeenCalledWith({ schutz: null });
+    });
+
+    it('Storno vollzogen → echter Teilfill, Rest ist tot', async () => {
+      const f = folge(teil('partially_filled', '4'), { status: 204 }, teil('pending_cancel', '5'), teil('canceled', '6'));
+      expect(await pflege(f)).toMatchObject({ stand: 'gefuellt', fillQty: 6 });
+    });
+
+    it('Order lebt nach der Frist noch → der jüngste Stand zählt, der Rest bleibt im Buch', async () => {
+      // Nicht vertagen (Red-Team 26.12.): Der Exit-Check danach schlösse die
+      // ganze Position; einen weiteren Fill bucht `fillSync` als Differenz.
+      const f = folge(teil('partially_filled', '4'), { status: 204 }, teil('pending_cancel', '6'));
+      expect(await pflege(f)).toMatchObject({ stand: 'gefuellt', fillQty: 6 });
+    });
+
+    it('Storno scheitert (500), die Order füllt weiter → die Endmenge zählt', async () => {
+      const f = folge(
+        teil('partially_filled', '4'),
+        { ok: false, status: 500, body: { message: 'kaputt' } },
+        teil('partially_filled', '6'),
+        teil('filled', '10'),
+      );
+      expect(await pflege(f)).toMatchObject({ stand: 'gefuellt', fillQty: 10 });
+    });
+
+    it('Position während des Wartens geschlossen → kein Geister-Dokument', async () => {
+      setzt.mockRejectedValue(new Error('NOT_FOUND'));
+      const f = folge(teil('partially_filled', '4'), { status: 204 }, teil('canceled', '4'));
+      expect(await pflege(f)).toMatchObject({ stand: 'gefuellt', fillQty: 4 });
+      // `update` (ein Argument), nie `set(…, { merge: true })`.
+      expect(setzt.mock.calls).toEqual([[{ schutz: null }]]);
+    });
+
+    it('Storno aus einem früheren Lauf hängt noch (pending_cancel mit Fill) → ebenfalls abwarten', async () => {
+      const f = folge(teil('pending_cancel', '4'), teil('canceled', '7'));
+      expect(await pflege(f)).toMatchObject({ stand: 'gefuellt', fillQty: 7 });
+    });
+
+    it('Order nach dem Storno weg (404) → der letzte bekannte Teil zählt', async () => {
+      const f = folge(teil('partially_filled', '4'), { status: 204 }, { ok: false, status: 404, body: { message: 'not found' } });
+      expect(await pflege(f)).toMatchObject({ stand: 'gefuellt', fillQty: 4 });
+    });
   });
 
   it('Pflege-Fehler stoppen den Scan nicht', async () => {
