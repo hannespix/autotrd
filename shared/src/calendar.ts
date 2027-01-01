@@ -37,6 +37,9 @@
 
 /**
  * FOMC-Zinsentscheide (Datum in ET, Entscheid jeweils 14:00 ET).
+ * Quelle: federalreserve.gov/monetarypolicy/fomccalendars.htm, abgeglichen am
+ * 01.01.2027 — immer der ZWEITE Sitzungstag. Nicht aus dem Muster der
+ * Vorjahre fortschreiben: So waren sechs der 16 Termine falsch.
  *
  * Der Fed-Kalender wird ein Jahr im Voraus veröffentlicht; diese Liste ist
  * das einzige, was hier von Hand gepflegt werden muss. Läuft sie ab, meldet
@@ -46,9 +49,9 @@
  */
 export const FOMC_DATES: readonly string[] = [
   '2026-01-28', '2026-03-18', '2026-04-29', '2026-06-17',
-  '2026-07-29', '2026-09-16', '2026-11-04', '2026-12-16',
-  '2027-01-27', '2027-03-17', '2027-04-28', '2027-06-16',
-  '2027-07-28', '2027-09-22', '2027-11-03', '2027-12-15',
+  '2026-07-29', '2026-09-16', '2026-10-28', '2026-12-09',
+  '2027-01-27', '2027-03-17', '2027-04-28', '2027-06-09',
+  '2027-07-28', '2027-09-15', '2027-10-27', '2027-11-17',
 ];
 
 /** Stunden VOR einem Termin, in denen keine neuen Einstiege sinnvoll sind. */
@@ -77,15 +80,20 @@ function iso(d: Date): string {
 }
 
 /**
- * Erster Freitag eines Monats — der US-Arbeitsmarktbericht (NFP).
+ * US-Arbeitsmarktbericht (NFP), der im Monat `monat0` erscheint — 8:30 ET.
  *
- * Der verlässlichste Termin im ganzen Kalender: seit Jahrzehnten unverändert,
- * 8:30 ET, und er bewegt jeden Markt gleichzeitig.
+ * Meist der erste Freitag, aber nicht immer: Das BLS veröffentlicht am
+ * dritten Freitag nach der Woche (So–Sa), die den 12. des VORMONATS enthält.
+ * Fällt das im Januar auf den 1. bis 3., gilt der Freitag darauf. Für 2027
+ * weichen damit Januar (8. statt 1.) und Oktober (8. statt 1.) vom ersten
+ * Freitag ab. Einzelne Verschiebungen (Shutdown, Feiertag am 3. Juli) kennt
+ * die Regel nicht.
  */
-export function ersterFreitag(jahr: number, monat0: number): Date {
-  const d = new Date(Date.UTC(jahr, monat0, 1));
-  // getUTCDay: 0=So … 5=Fr. Bis zum ersten Freitag vorspulen.
-  while (d.getUTCDay() !== 5) d.setUTCDate(d.getUTCDate() + 1);
+export function nfpTermin(jahr: number, monat0: number): Date {
+  const d = new Date(Date.UTC(jahr, monat0 - 1, 12));
+  // Samstag der Woche mit dem 12., dann drei Freitage weiter (Sa + 20 Tage).
+  d.setUTCDate(d.getUTCDate() + (6 - d.getUTCDay()) + 20);
+  if (monat0 === 0 && d.getUTCDate() <= 3) d.setUTCDate(d.getUTCDate() + 7);
   return d;
 }
 
@@ -151,7 +159,7 @@ export function calendarReading(now: Date): CalendarReading {
     // 8:30 ET ≈ 13:30 UTC (Sommerzeit) — die Stunde ist grob, das Fenster
     // ist zwölf Stunden breit; eine Stunde Zeitzonen-Ungenauigkeit spielt
     // darin keine Rolle.
-    kandidaten.push({ kind: 'nfp', h: stunden(ersterFreitag(j, m), 13.5) });
+    kandidaten.push({ kind: 'nfp', h: stunden(nfpTermin(j, m), 13.5) });
     kandidaten.push({ kind: 'cpi', h: stunden(cpiNaeherung(j, m), 13.5) });
   }
   for (const d of FOMC_DATES) {
