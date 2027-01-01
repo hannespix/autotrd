@@ -40,6 +40,10 @@ dieser Messung wäre nicht deutbar.
 verkürzten Handelstag am 24.12.; an der Lage der Umkehr-Messung ändert das
 nichts.
 
+01.01.2027: wieder keines. Die Sockel-Gegenrechnung steht unverändert bei 11
+Symbol-Wochen aus 3 Kalenderwochen, das KI-Gewicht bei 0 wirksamen von 651
+Fällen; MK2 ist weiter nicht ablesbar, MK3 nicht gestartet. Alle vier: warten.
+
 ## Fehlerbehebungen, die Messungen berühren
 
 | Datum | Fehler | Folge für die Messung |
@@ -48,3 +52,4 @@ nichts.
 | 24.12.2026 | Füllte eine schließende Order nach dem ersten Teilfill weiter, buchte `fillSync` den Rest nicht. | Am 22.12. blieben dadurch bei zwei Werten zu viele Stücke im Buch stehen. Verkaufserlös und Ergebnis dieser Stücke fehlen in der Sockel-Statistik. |
 | 25.12.2026 | `routeOrder` gab den Rest einer teilgefüllten Verkaufsorder als storniert aus, während der Storno noch lief (#594). | Ursache des Fehlbestands vom 22.12.; ab dem 25.12. wird die Endmenge gebucht. |
 | 26.12.2026 | Derselbe Fehler in der Schutz-Stop-Pflege des Scans: Ein teilgefüllter Stop wurde mit der Menge vor dem Storno gebucht, auch wenn danach noch Stücke füllten. | Beim Lesen des Codes gefunden, kein Fall aus dem Betrieb bekannt. Messungen bleiben unverändert. |
+| 01.01.2027 | Der Terminkalender führte sechs von 16 FOMC-Terminen falsch und setzte den US-Arbeitsmarktbericht immer auf den ersten Freitag (am 01.01. statt am 08.01.2027). | Keine für den Handel: Der Kalender wird nur angezeigt und in `meta/health` geschrieben. Wer ihn später auswertet, darf `bevorstehend` erst ab diesem Datum verwenden. |

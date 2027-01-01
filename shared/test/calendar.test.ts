@@ -14,26 +14,44 @@ import {
   FOMC_DATES,
   calendarReading,
   cpiNaeherung,
-  ersterFreitag,
   fomcAbgelaufen,
   istTurnOfMonth,
+  nfpTermin,
 } from '../src/calendar.js';
 
-describe('ersterFreitag (US-Arbeitsmarktbericht)', () => {
-  it('trifft bekannte Termine', () => {
-    // 01.08.2026 ist ein Samstag ⇒ erster Freitag ist der 07.08.
-    expect(ersterFreitag(2026, 7).toISOString().slice(0, 10)).toBe('2026-08-07');
-    // 01.05.2026 ist selbst ein Freitag ⇒ der zählt.
-    expect(ersterFreitag(2026, 4).toISOString().slice(0, 10)).toBe('2026-05-01');
+/** Veröffentlichte Termine, bls.gov/schedule/news_release/empsit.htm (Abruf 01.01.2027). */
+const BLS_NFP = [
+  '2026-11-06', '2026-12-04', '2027-01-08', '2027-02-05', '2027-03-05', '2027-04-02', '2027-05-07',
+  '2027-06-04', '2027-07-02', '2027-08-06', '2027-09-03', '2027-10-08', '2027-11-05', '2027-12-03',
+];
+
+describe('nfpTermin (US-Arbeitsmarktbericht)', () => {
+  it.each(BLS_NFP)('trifft den veröffentlichten Termin %s', (soll) => {
+    const [jahr, monat] = soll.split('-').map(Number) as [number, number];
+    expect(nfpTermin(jahr, monat - 1).toISOString().slice(0, 10)).toBe(soll);
   });
 
-  it('liefert für JEDEN Monat eines Jahres tatsächlich einen Freitag', () => {
-    for (let m = 0; m < 12; m++) {
-      const d = ersterFreitag(2026, m);
-      expect(d.getUTCDay(), `Monat ${m}`).toBe(5);
-      expect(d.getUTCDate(), `Monat ${m}`).toBeLessThanOrEqual(7);
-      expect(d.getUTCMonth(), `Monat ${m}`).toBe(m);
+  it('liefert für jeden Monat einen Freitag in diesem Monat', () => {
+    for (let jahr = 2026; jahr <= 2040; jahr++) {
+      for (let m = 0; m < 12; m++) {
+        const d = nfpTermin(jahr, m);
+        expect(d.getUTCDay(), `${jahr}/${m}`).toBe(5);
+        expect(d.getUTCMonth(), `${jahr}/${m}`).toBe(m);
+      }
     }
+  });
+});
+
+describe('FOMC_DATES', () => {
+  it('entspricht dem Kalender der Fed (Abruf 01.01.2027)', () => {
+    // federalreserve.gov/monetarypolicy/fomccalendars.htm — jeweils der
+    // zweite Sitzungstag, an dem der Entscheid kommt.
+    expect(FOMC_DATES).toEqual([
+      '2026-01-28', '2026-03-18', '2026-04-29', '2026-06-17',
+      '2026-07-29', '2026-09-16', '2026-10-28', '2026-12-09',
+      '2027-01-27', '2027-03-17', '2027-04-28', '2027-06-09',
+      '2027-07-28', '2027-09-15', '2027-10-27', '2027-11-17',
+    ]);
   });
 });
 
@@ -87,8 +105,8 @@ describe('fomcAbgelaufen', () => {
 
 describe('calendarReading', () => {
   it('erkennt einen FOMC-Termin im Vorlauffenster', () => {
-    // 16.12.2026, 19:00 UTC ist ein FOMC-Entscheid. Sechs Stunden davor:
-    const kurzDavor = new Date('2026-12-16T13:00:00Z');
+    // 09.12.2026, 19:00 UTC ist ein FOMC-Entscheid. Sechs Stunden davor:
+    const kurzDavor = new Date('2026-12-09T13:00:00Z');
     const r = calendarReading(kurzDavor);
     expect(r.bevorstehend).toBe('fomc');
     expect(r.stundenBis).toBeCloseTo(6, 0);
@@ -98,13 +116,13 @@ describe('calendarReading', () => {
     // Bewusst so: Die Volatilitäts-Ausdehnung nach einem Termin ist die
     // verlässlichste Bewegung des Monats. Sie zu meiden hieße, genau das
     // wegzuwerfen, wofür der Kalender gebaut wurde.
-    const danach = new Date('2026-12-16T20:00:00Z');
+    const danach = new Date('2026-12-09T20:00:00Z');
     expect(calendarReading(danach).bevorstehend).toBeNull();
   });
 
   it('weit vor dem Termin ist das Fenster zu', () => {
-    // Erster Anlauf dieses Tests nahm den 14.12.2026 (~55 h vor dem
-    // FOMC-Entscheid) — und bekam 'cpi'. Kein Fehler, sondern ein Befund:
+    // Erster Anlauf dieses Tests nahm den 14.12.2026 (damals als ~55 h
+    // vor dem FOMC-Entscheid notiert; richtig war der 09.12.) — und bekam 'cpi'. Kein Fehler, sondern ein Befund:
     // Der CPI fällt dort auf den 14.12. (der 13. ist ein Sonntag), und die
     // Fed tagt strukturell KURZ NACH den Verbraucherpreisen. Beide Termine
     // liegen also regelmäßig dicht beieinander. Deshalb hier ein Datum, das
@@ -112,6 +130,11 @@ describe('calendarReading', () => {
     // 13., der FOMC-Entscheid ist am 18.
     const ruhig = new Date('2026-03-16T12:00:00Z');
     expect(calendarReading(ruhig).bevorstehend).toBeNull();
+  });
+
+  it('meldet am Neujahrstag keinen Arbeitsmarktbericht (Betrieb 01.01.2027)', () => {
+    expect(calendarReading(new Date('2027-01-01T07:30:00Z')).bevorstehend).toBeNull();
+    expect(calendarReading(new Date('2027-01-08T07:30:00Z')).bevorstehend).toBe('nfp');
   });
 
   it('erkennt den Arbeitsmarktbericht am ersten Freitag', () => {
