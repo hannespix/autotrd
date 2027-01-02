@@ -546,6 +546,8 @@ export interface BrokerFill {
   /** Kurs, zu dem der Broker wirklich ausgeführt hat (`brokerFillPrice`). */
   fillPrice: number;
   assetClass?: string | null;
+  /** Ausgeführte Stückzahl — erst mit ihr wird aus Basispunkten Geld. */
+  qty?: number;
   /**
    * Eröffnet dieser Fill eine Position? Am Trade-Dokument erkennbar daran,
    * dass nur SCHLIESSENDE Trades ein `pnl` tragen. Die Trennung ist der
@@ -569,6 +571,8 @@ export interface ReibungJeKlasse {
   maxBp: number;
   einstieg: ReibungSeite;
   ausstieg: ReibungSeite;
+  /** Summe in Dollar (positiv = bezahlt), sofern Stückzahlen vorlagen. */
+  usd?: number;
 }
 
 const r1 = (x: number): number => Math.round(x * 10) / 10;
@@ -582,7 +586,7 @@ const r1 = (x: number): number => Math.round(x * 10) / 10;
  * Messfehler, sondern genau der Maker-Vorteil, den die Zahl zeigen soll.
  */
 export function reibungsProfil(fills: readonly BrokerFill[]): Record<string, ReibungJeKlasse> {
-  type Sammler = { sum: number; n: number; max: number; ein: [number, number]; aus: [number, number] };
+  type Sammler = { usd: number | null; sum: number; n: number; max: number; ein: [number, number]; aus: [number, number] };
   const je = new Map<string, Sammler>();
   for (const f of fills) {
     if (!(f.rawPrice > 0) || !(f.fillPrice > 0)) continue;
@@ -590,7 +594,8 @@ export function reibungsProfil(fills: readonly BrokerFill[]): Record<string, Rei
       ((f.side === 'buy' ? f.fillPrice - f.rawPrice : f.rawPrice - f.fillPrice) / f.rawPrice) *
       10_000;
     const klasse = f.assetClass ?? 'unbekannt';
-    const s = je.get(klasse) ?? { sum: 0, n: 0, max: -Infinity, ein: [0, 0], aus: [0, 0] };
+    const s = je.get(klasse) ?? { usd: null, sum: 0, n: 0, max: -Infinity, ein: [0, 0], aus: [0, 0] };
+    if (f.qty !== undefined && f.qty > 0) s.usd = (s.usd ?? 0) + (bp / 10_000) * f.rawPrice * f.qty;
     s.sum += bp;
     s.n += 1;
     s.max = Math.max(s.max, bp);
@@ -607,6 +612,7 @@ export function reibungsProfil(fills: readonly BrokerFill[]): Record<string, Rei
       maxBp: r1(s.max),
       einstieg: { n: s.ein[1], avgBp: s.ein[1] > 0 ? r1(s.ein[0] / s.ein[1]) : 0 },
       ausstieg: { n: s.aus[1], avgBp: s.aus[1] > 0 ? r1(s.aus[0] / s.aus[1]) : 0 },
+      ...(s.usd !== null ? { usd: r2(s.usd) } : {}),
     };
   }
   return out;

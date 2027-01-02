@@ -61,7 +61,7 @@ describe('Quellen-Anzeige — Verdrahtung', () => {
     expect(kopf).toContain("${z.kantePct === null ? ' q-luecke' : ''}");
     expect(kopf).toContain("title=\"${t('pf.quelleLuecke')}\"");
     // Ampel auf der KANTE, P&L neutral; ein Zahlenformat je Karte (Leerzeichen vor %, „+" am P&L)
-    expect(kopf).toContain("const kante = (v: number | null): string => (v === null ? '--' : `${v.toFixed(2)} %`);");
+    expect(kopf).toContain("const kante = (v: number | null): string => (v === null ? '--' : `${fest(v, 2)} %`);");
     expect(kopf).toContain("const geld = (v: number): string => (v > 0 ? '+' : '') + money(v);");
     expect(kopf).toContain('<span class="mono ${kanteTon(z.kantePct)}">${kante(z.kantePct)}</span>');
     expect(kopf).toContain('<span class="mono">${geld(z.pnl)}</span></div>');

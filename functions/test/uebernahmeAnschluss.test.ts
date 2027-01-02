@@ -53,6 +53,9 @@ describe('adoptBroker: Schnitt nur bei Wirkung (Quelltext-Wächter)', () => {
     // falsch, nur um die Messstrecke zu retten.
     expect(quelle).toContain("'wallet.paperBalance': cashRund,");
     expect(quelle).toContain("...(ohneWirkung ? {} : { 'wallet.baseCapital': basisKapital }),");
+    // Split-Lauf: Die Menge ist der Broker-Stand von jetzt; alte Marken gälten der alten Menge.
+    expect(quelle).toContain('mengeStandAt: now,');
+    expect(quelle).not.toContain('alt?.splits');
   });
 
   it('die Antwort sagt dem Nutzer, ob geschnitten wurde', () => {

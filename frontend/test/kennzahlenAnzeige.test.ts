@@ -73,13 +73,14 @@ describe('Kennzahlen — Detail-Sheet', () => {
     expect(css).toContain('.dsheet .dkz dd { color: var(--t1); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0; }');
   });
 
-  it('volKompakt: Punkt-Format wie fmtNum, 0/unbekannt → —', () => {
+  it('volKompakt: Schreibweise der Sprache wie fmtNum, 0/unbekannt → —', () => {
     const v = fn('volKompakt', 600);
     expect(v).toContain("if (v === null || v === undefined || !Number.isFinite(v) || v <= 0) return '—';");
-    expect(v).toContain('toFixed(1)}M');
+    expect(v).toContain('fest(v / 1e6, 1)}M');
     // Billionen-Stufe — Bildbefund 08.10.: Apple stand als „$3412.0B" im Sheet
-    expect(v).toContain('if (v >= 1e12) return `${(v / 1e12).toFixed(1)}T`;');
+    expect(v).toContain('if (v >= 1e12) return `${fest(v / 1e12, 1)}T`;');
     expect(v).not.toContain('de-DE');
+    expect(v).not.toContain('toFixed');
   });
 
   it('Wörterbuch DE und EN vollständig', () => {

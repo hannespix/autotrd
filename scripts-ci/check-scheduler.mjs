@@ -65,6 +65,8 @@ const SCHEDULES = [
   { fn: 'momentumAusfuehrung', service: 'momentumausfuehrung', cron: '45 9 * * 1-5', was: 'Sockel-Ausführung (Broker)' },
   // Kurzfrist-Umkehr: Plan am Abend, Handel zur Eröffnung, gescheiterte Verkäufe 35 min später.
   { fn: 'umkehrAbend', service: 'umkehrabend', cron: '45 16 * * 1-5', was: 'Umkehr-Abendlauf' },
+  // Aktiensplits des Tages auf die Positionen anwenden — kurz VOR der Eröffnung.
+  { fn: 'splitLauf', service: 'splitlauf', cron: '20,27,38 9 * * 1-5', was: 'Split-Prüfung' },
   { fn: 'umkehrMorgen', service: 'umkehrmorgen', cron: '35 9 * * 1-5', was: 'Umkehr-Morgenlauf' },
   { fn: 'umkehrNachholung', service: 'umkehrnachholung', cron: '10 10 * * 1-5', was: 'Umkehr-Nachholung' },
   { fn: 'umkehrKrypto', service: 'umkehrkrypto', cron: '10 0-14/2 * * *', tz: 'UTC', was: 'Umkehr-Kryptolauf' },

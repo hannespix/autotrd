@@ -69,6 +69,7 @@ import { schutzAnlegen } from '../core/schutzStop.js';
 import { mayTrade } from '../core/access.js';
 import { clampStrategyRisk } from '../core/rulesTrading.js';
 import { getSparkBatch } from '../core/marketData.js';
+import { ohneSplitKurse } from '../core/splitKurse.js';
 import { boersenOffen, offenMitUhr } from '../core/marktUhr.js';
 import { EMULATOR_TRIGGER_OPTS } from '../core/appcheck.js';
 
@@ -175,7 +176,7 @@ export async function runPulse(now = new Date()): Promise<PulseResult> {
     });
   }
 
-  const quotes = await getSparkBatch(symbole);
+  const quotes = await ohneSplitKurse(await getSparkBatch(symbole), now);
   if (quotes.size === 0) {
     // Lieber gar nichts tun als auf einem leeren Kursbild handeln: Ein
     // fehlender Kurs darf keinen Ausstieg auslösen, und der 5-min-Scan

@@ -25,6 +25,13 @@ import {
 const hier = dirname(fileURLToPath(import.meta.url));
 
 describe('reibungsProfil — die pure Rechnung', () => {
+  it('mit Stückzahl wird daraus Geld: 10 bp auf 50 × 100 $ sind 5 $, ein günstiger Fill zählt dagegen', () => {
+    const f = (fillPrice: number, qty?: number) => ({ side: 'buy' as const, rawPrice: 100, fillPrice, assetClass: 'stocks_us', eroeffnend: true, ...(qty ? { qty } : {}) });
+    expect(reibungsProfil([f(100.1, 50)])['stocks_us']!.usd).toBe(5);
+    expect(reibungsProfil([f(100.1, 50), f(99.9, 20)])['stocks_us']!.usd).toBe(3);
+    expect(reibungsProfil([f(100.1)])['stocks_us']).not.toHaveProperty('usd'); // ohne Stückzahl keine erfundene Summe
+  });
+
   it('Vorzeichen: bezahlt ist positiv, auf BEIDEN Seiten', () => {
     /* Der Fehler, der hier lauert: (fill − raw) für beide Seiten. Dann
      * sähe ein teurer Verkauf (füllt UNTER dem Entscheidungskurs) wie ein

@@ -77,7 +77,7 @@ describe('Marken-Titel: schmal schweigen, breit kurz fassen', () => {
     const text = quelle();
     const ab = text.indexOf('function markenLinien(');
     const bis = text.indexOf('function positionsLinien(', ab);
-    expect(text.slice(ab, bis)).toContain('Pivot · ATR ${atr.toFixed(1)} %');
+    expect(text.slice(ab, bis)).toContain('Pivot · ATR ${fest(atr, 1)} %');
   });
 
   it('markenTitel liefert einen leeren String, kein undefined', () => {

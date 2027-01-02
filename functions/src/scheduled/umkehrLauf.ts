@@ -62,6 +62,7 @@ import { heileSchutz } from '../core/schutzStop.js';
 import { mayTrade } from '../core/access.js';
 import { clampStrategyRisk, corePct } from '../core/rulesTrading.js';
 import { getMarketSnapshot, getSparkBatch, mitGrenze, type DailyBar } from '../core/marketData.js';
+import { ohneSplitKurse } from '../core/splitKurse.js';
 import { boersenOffen } from '../core/marktUhr.js';
 
 /** Klassen, die die Umkehr handelt — die handelbaren Katalog-Klassen. */
@@ -561,7 +562,7 @@ async function fuehreAus(
   const ohne = leerOhneKauf();
   const posSnap = await k.ref.collection('positions').get();
   const alle = new Map(posSnap.docs.map((d) => [d.id, d.data() as Position]));
-  const quotes = await getSparkBatch([...new Set([...alle.keys(), ...kaufen.map((x) => x.symbol), ...verkaufen.map((x) => x.symbol)])]);
+  const quotes = await ohneSplitKurse(await getSparkBatch([...new Set([...alle.keys(), ...kaufen.map((x) => x.symbol), ...verkaufen.map((x) => x.symbol)])]), now);
   const preis = (s: string): number | null => {
     const q = quotes.get(s);
     return q && q.price > 0 ? q.price : null;

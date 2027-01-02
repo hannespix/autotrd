@@ -1180,6 +1180,13 @@ export interface Position {
    * wieder eine Broker-Position (`loeseFremdePositionen`, 02.01.2027).
    */
   ausDepot?: string;
+  /** Schon angewandte Aktiensplits (`splitMarke`) — keiner zählt zweimal. */
+  splits?: string[];
+  /**
+   * Wann Menge und Einstand zuletzt aus dem Depot ÜBERNOMMEN wurden. Liegt das
+   * am Ex-Tag eines Splits, ist er darin schon enthalten.
+   */
+  mengeStandAt?: string;
   /** Order-Kennung des ÖFFNENDEN Fills beim Broker — Brücke ins Depot. */
   brokerOrderId?: string;
   /**
