@@ -304,3 +304,108 @@ export function bewerteNachrichten(e: NachrichtenEingabe): AktivitaetUrteil {
   }
   return { ok: true, text: 'Nachrichten-Sammler läuft.' };
 }
+
+/* ── Tagesläufe (02.01.2027) ─────────────────────────────────────────────────
+ *
+ * Fünfte Frage: Sind die Läufe gelaufen, die einmal am Tag handeln? Der
+ * Herzschlag-Alarm sieht nur den Scan. Blieb der Umkehr-Abend aus (Speicher,
+ * 21./22.10.2026) oder stand der Minuten-Puls, der die Notbremsen hält, fiel
+ * das erst auf, wenn jemand die Trades vermisste. Jeder Lauf stempelt sich
+ * NACH getaner Arbeit in `meta/laeufe`; verglichen wird mit dem letzten
+ * Termin, der laut Zeitplan hätte stattfinden müssen.
+ */
+
+/** Ein geplanter Lauf: Uhrzeit in New York (oder UTC), täglich oder werktags. */
+export interface LaufPlan {
+  name: string;
+  /** Klartext für die Meldung. */
+  text: string;
+  stunde: number;
+  minute: number;
+  werktags: boolean;
+  utc?: boolean;
+  /** So lange VOR dem Termin zählt ein Stempel schon (mehrere Versuche am Tag). */
+  frueherMin?: number;
+}
+
+export const LAUF_PLAENE = [
+  { name: 'umkehrAbend', text: 'Umkehr-Abendlauf (Plan)', stunde: 16, minute: 45, werktags: true },
+  { name: 'umkehrMorgen', text: 'Umkehr-Morgenlauf (Käufe und Verkäufe)', stunde: 9, minute: 35, werktags: true },
+  { name: 'umkehrNachholung', text: 'Nachholung der Umkehr-Verkäufe', stunde: 10, minute: 10, werktags: true },
+  // Letzter der acht Versuche (10 0-14/2 UTC) — der erste erfolgreiche genügt.
+  { name: 'umkehrKrypto', text: 'Umkehr-Kryptolauf', stunde: 14, minute: 10, werktags: false, utc: true, frueherMin: 14 * 60 },
+  { name: 'momentumRun', text: 'Abendlauf des Sockels', stunde: 18, minute: 0, werktags: false },
+  { name: 'momentumAusfuehrung', text: 'Morgenlauf des Sockels', stunde: 9, minute: 45, werktags: true },
+  { name: 'snapshotEquity', text: 'Tagesabschluss (Kennzahlen)', stunde: 17, minute: 15, werktags: false },
+] as const satisfies readonly LaufPlan[];
+
+export type LaufName = (typeof LAUF_PLAENE)[number]['name'];
+
+/** So lange nach dem Termin darf ein Lauf noch arbeiten, bevor er fehlt. */
+export const LAUF_KARENZ_MIN = 30;
+/** Ab hier hat jeder Lauf mindestens einmal gestempelt — ein fehlender Stempel ist dann selbst der Befund. */
+export const LAUF_STEMPEL_SEIT = Date.parse('2027-01-06T00:00:00Z');
+/** Ab diesem Alter steht der Minuten-Puls (er stempelt alle fünf Minuten). */
+export const PULS_STILL_MAX_MIN = 15;
+
+const NY = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+/** Letzter planmäßiger Termin, der mindestens `karenzMin` zurückliegt (ms). */
+export function letzterTermin(p: Pick<LaufPlan, 'stunde' | 'minute' | 'werktags' | 'utc'>, jetztMs: number, karenzMin = LAUF_KARENZ_MIN): number {
+  const grenze = jetztMs - karenzMin * 60_000;
+  for (let zurueck = 0; zurueck < 9; zurueck++) {
+    const t = Object.fromEntries(NY.formatToParts(new Date(grenze - zurueck * 86_400_000)).map((x) => [x.type, Number(x.value)]));
+    const utcTag = new Date(grenze - zurueck * 86_400_000);
+    const tag = p.utc === true
+      ? [utcTag.getUTCFullYear(), utcTag.getUTCMonth(), utcTag.getUTCDate()] as const
+      : [t['year']!, t['month']! - 1, t['day']!] as const;
+    let ms = Date.UTC(tag[0], tag[1], tag[2], p.stunde, p.minute);
+    if (p.utc !== true) {
+      // Versatz aus der Uhr selbst lesen — Sommer- wie Winterzeit.
+      const da = Object.fromEntries(NY.formatToParts(new Date(ms)).map((x) => [x.type, Number(x.value)]));
+      ms += ms - Date.UTC(da['year']!, da['month']! - 1, da['day']!, da['hour']!, da['minute']!);
+    }
+    const wochentag = new Date(Date.UTC(tag[0], tag[1], tag[2])).getUTCDay();
+    if (ms <= grenze && !(p.werktags && (wochentag === 0 || wochentag === 6))) return ms;
+  }
+  return grenze;
+}
+
+/**
+ * Welche Läufe fehlen? `staende` = `meta/laeufe`, `puls` = `meta/pulse.at`.
+ * Ohne Stempel gibt es erst ab `LAUF_STEMPEL_SEIT` ein Urteil (Umstellung).
+ */
+export function bewerteLaeufe(staende: Readonly<Record<string, unknown>>, puls: string | undefined, jetztMs: number): AktivitaetUrteil {
+  const fehlt: string[] = [];
+  const pulsMs = puls === undefined ? Number.NaN : Date.parse(puls);
+  if (puls !== undefined && !(jetztMs - pulsMs <= PULS_STILL_MAX_MIN * 60_000)) {
+    fehlt.push(`Minuten-Puls (Notbremsen)${Number.isFinite(pulsMs) ? ` seit ${Math.round((jetztMs - pulsMs) / 60_000)} min` : ''}`);
+  }
+  for (const p of LAUF_PLAENE as readonly LaufPlan[]) {
+    const at = staende[p.name];
+    if (typeof at !== 'string' && jetztMs < LAUF_STEMPEL_SEIT) continue;
+    // Eine Minute Luft: Der Zeitplaner startet gelegentlich Sekunden zu früh.
+    if (!(Date.parse(String(at)) >= letzterTermin(p, jetztMs) - (p.frueherMin ?? 1) * 60_000)) fehlt.push(p.text);
+  }
+  return fehlt.length === 0
+    ? { ok: true, text: 'Alle geplanten Läufe sind gelaufen.' }
+    : { ok: false, text: `Nicht gelaufen: ${fehlt.join(', ')}.` };
+}
+
+/** Ab dieser Dauer ist eine Abgleich-Sperre ein Fall für einen Menschen. */
+export const ABGLEICH_SPERRE_MAX_MIN = 60;
+
+/**
+ * Broker-Abgleich: gesperrte Konten und Leerverkäufe beim Broker, die das
+ * Buch nicht kennt. Letztere sperren nicht (ein von Hand eröffneter Short ist
+ * erlaubt), aber niemand sichert sie ab — das gehört gesagt.
+ */
+export function bewerteAbgleich(e: { fehlbestand?: number | undefined; shortOhneBuch?: number | undefined }): AktivitaetUrteil {
+  const teile = [
+    ...((e.fehlbestand ?? 0) > 0 ? [`${e.fehlbestand} Konto/Konten ohne neue Käufe, weil das Buch mehr führt als der Broker`] : []),
+    ...((e.shortOhneBuch ?? 0) > 0 ? [`${e.shortOhneBuch} Konto/Konten mit einem Leerverkauf beim Broker, den das Buch nicht kennt`] : []),
+  ];
+  return teile.length === 0 ? { ok: true, text: 'Buch und Broker stimmen überein.' } : { ok: false, text: `${teile.join('; ')}.` };
+}

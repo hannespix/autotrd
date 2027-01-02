@@ -256,7 +256,9 @@ Der Scan schreibt einen Heartbeat nach `meta/health` (`lastScanAt`,
 
 1. **Function-Fehler:** GCP-Konsole → *Logging → Log-based metrics* →
    Zähler-Metrik `functions-errors` mit Filter
-   `resource.type="cloud_function" severity>=ERROR` → *Monitoring → Alerting*
+   `resource.type="cloud_run_revision" severity>=ERROR` (Functions der
+   2. Generation loggen unter Cloud Run; mit `cloud_function` zählt die
+   Metrik nichts) → *Monitoring → Alerting*
    → Alert bei `> 5 in 5 min`, Kanal: deine E-Mail.
 2. **Scan-Ausfall:** *Monitoring → Uptime Checks* → HTTPS-Check auf die
    **run.app-URL** der Function (Intervall 5 min) + Alert bei Ausfall. Die
@@ -274,6 +276,10 @@ Der Scan schreibt einen Heartbeat nach `meta/health` (`lastScanAt`,
    `logger.error` (Filter `WACHHUND` für einen eigenen Log-Alert); dritte
    Schicht: das Dashboard rechnet das Urteil clientseitig und zeigt einen
    roten Chip in „Warum handelt die Engine (nicht)?".
+   Eigene Log-Zeilen des Wächters für weitere Alerts: `LAUF FEHLT` (ein
+   Tageslauf oder der Minuten-Puls ist ausgeblieben, Stempel in
+   `meta/laeufe` und `meta/pulse`), `ABGLEICH` (Buch und Broker weichen seit
+   über einer Stunde voneinander ab), `FILLSYNC`, `NACHRICHTEN`.
 3. **Budget:** Billing → *Budgets & alerts* → Budget (z. B. 10 €/Monat) mit
    50/90/100 %-Mails — deckt Firestore, Functions UND ausufernde KI-Kosten ab
    (zusätzlich zum Token-Guard `admin/aiBudget` und dem Anthropic-Spend-Limit

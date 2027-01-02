@@ -28,9 +28,12 @@ import { onRequest } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { logger } from 'firebase-functions/v2';
 import {
+  ABGLEICH_SPERRE_MAX_MIN,
+  bewerteAbgleich,
   bewerteAktivitaet,
   bewerteHerzschlag,
   bewerteFillSync,
+  bewerteLaeufe,
   bewerteNachrichten,
   naechsterAktivitaetsZustand,
   naechsterAlarm,
@@ -108,7 +111,45 @@ export async function wachhundLauf(now = new Date()): Promise<{
     now.toISOString(),
   );
 
-  await db.doc('meta/health').set({ alarm, aktivitaet, nachrichten, fillSync: { zustand: fillSyncZustand } }, { merge: true });
+  // Fünfte Frage (02.01.2027): Sind die Tagesläufe und der Puls gelaufen?
+  const [staende, puls] = await Promise.all([db.doc('meta/laeufe').get(), db.doc('meta/pulse').get()]);
+  const vorherLaeufe = health.get('laeufe') as AktivitaetZustand | undefined;
+  const laeufe = naechsterAktivitaetsZustand(
+    vorherLaeufe,
+    bewerteLaeufe(staende.data() ?? {}, puls.get('at') as string | undefined, now.getTime()),
+    now.toISOString(),
+  );
+  // Sechste Frage: Stimmen Buch und Broker überein? `seit` zählt die Dauer.
+  const vorherAbgleich = health.get('abgleich') as (AktivitaetZustand & { gemeldet?: boolean }) | undefined;
+  const abgleichRoh = naechsterAktivitaetsZustand(
+    vorherAbgleich,
+    bewerteAbgleich({
+      fehlbestand: health.get('broker.fehlbestand') as number | undefined,
+      shortOhneBuch: health.get('broker.shortOhneBuch') as number | undefined,
+    }),
+    now.toISOString(),
+  );
+
+  // Kurze Sperren sind Alltag (ein Fill, den der nächste Scan bucht) — gemeldet
+  // wird einmal je Fall, sobald er eine Stunde alt ist.
+  const seitMin = abgleichRoh.seit ? (now.getTime() - Date.parse(abgleichRoh.seit)) / 60_000 : 0;
+  const schonGemeldet = abgleichRoh.aktiv && vorherAbgleich?.aktiv === true && vorherAbgleich.gemeldet === true;
+  const meldenJetzt = abgleichRoh.aktiv && !schonGemeldet && seitMin >= ABGLEICH_SPERRE_MAX_MIN;
+  const abgleich = { ...abgleichRoh, gemeldet: schonGemeldet || meldenJetzt };
+
+  await db.doc('meta/health').set(
+    { alarm, aktivitaet, nachrichten, laeufe, abgleich, fillSync: { zustand: fillSyncZustand } },
+    { merge: true },
+  );
+
+  if (laeufe.aktiv && vorherLaeufe?.text !== laeufe.text) {
+    logger.error(`LAUF FEHLT: ${laeufe.text}`);
+  } else if (!laeufe.aktiv && vorherLaeufe?.aktiv === true) {
+    logger.info(`LAUF FEHLT: Entwarnung — ${laeufe.text}`);
+  }
+  if (meldenJetzt) {
+    logger.error(`ABGLEICH: seit über einer Stunde — ${abgleich.text}`);
+  }
 
   if (fillSyncZustand.aktiv && vorherFillSync?.aktiv !== true) {
     logger.error(`FILLSYNC: ${fillSyncZustand.text}`);

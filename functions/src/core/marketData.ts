@@ -112,9 +112,22 @@ interface YahooChartResponse {
   };
 }
 
+/** Nach dieser Zeit gilt ein Abruf als gescheitert. */
+export const YAHOO_TIMEOUT_MS = 8_000;
+
+/**
+ * Abruf mit Zeitlimit (02.01.2027): `fetch` wartet von sich aus minutenlang.
+ * Eine hängende Verbindung hielt bis dahin den ganzen Lauf auf, auch Puls und
+ * Scan, die die Stops prüfen. Ein Abbruch läuft in dieselben Fehlerwege wie
+ * ein HTTP-Fehler: das Symbol fehlt in diesem Lauf, der nächste holt es nach.
+ */
+function yahooAbruf(url: string): Promise<Response> {
+  return fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (autotrd)' }, signal: AbortSignal.timeout(YAHOO_TIMEOUT_MS) });
+}
+
 async function fetchYahoo(symbol: string, range: string): Promise<MarketSnapshot> {
   const url = `${YAHOO_BASE}/${encodeURIComponent(symbol)}?range=${range}&interval=1d`;
-  const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (autotrd)' } });
+  const res = await yahooAbruf(url);
   if (!res.ok) throw new Error(`Yahoo ${symbol}: HTTP ${res.status}`);
   const json = (await res.json()) as YahooChartResponse;
   const result = json.chart.result?.[0];
@@ -278,7 +291,7 @@ export function isGridBar(t: number, stepSec: number = INTRADAY_GRID_SEC): boole
  *  „minutengenaue Daten". Yahoo liefert 5m für die letzten ~5 Handelstage. */
 export async function getIntradayBars(symbol: string): Promise<Map<string, IntradayBar[]>> {
   const url = `${YAHOO_BASE}/${encodeURIComponent(symbol)}?range=5d&interval=5m`;
-  const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (autotrd)' } });
+  const res = await yahooAbruf(url);
   if (!res.ok) throw new Error(`Yahoo intraday ${symbol}: HTTP ${res.status}`);
   const json = (await res.json()) as YahooChartResponse;
   const result = json.chart.result?.[0];
@@ -422,7 +435,7 @@ export async function getSparkBatch(symbols: string[]): Promise<Map<string, Spar
       const url =
         `${SPARK_URL}?symbols=${chunk.map(encodeURIComponent).join(',')}` +
         `&range=1d&interval=5m`;
-      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (autotrd)' } });
+      const res = await yahooAbruf(url);
       if (!res.ok) throw new Error(`Yahoo spark: HTTP ${res.status} (${chunk.length} Symbole)`);
       return (await res.json()) as Record<string, SparkEntry>;
     }),
@@ -471,7 +484,7 @@ export async function getSparkDailyCloses(
       const url =
         `${SPARK_URL}?symbols=${chunk.map(encodeURIComponent).join(',')}` +
         `&range=${range}&interval=1d`;
-      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (autotrd)' } });
+      const res = await yahooAbruf(url);
       if (!res.ok) throw new Error(`Yahoo spark 1d: HTTP ${res.status} (${chunk.length} Symbole)`);
       return (await res.json()) as Record<string, SparkEntry>;
     }),

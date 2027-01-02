@@ -75,6 +75,7 @@ import {
 import { absagenAufraeumen } from '../core/absagen.js';
 import { EMULATOR_TRIGGER_OPTS } from '../core/appcheck.js';
 import { accrueMarginInterest } from '../core/broker.js';
+import { mitStempel } from '../core/laufStempel.js';
 import { getMarketSnapshot, getQuickQuote } from '../core/marketData.js';
 
 /**
@@ -962,7 +963,7 @@ export const snapshotEquity = onSchedule(
     secrets: ['BROKER_MASTER_KEY'],
   },
   async () => {
-    await snapshotAll();
+    await mitStempel('snapshotEquity', () => snapshotAll());
   },
 );
 
