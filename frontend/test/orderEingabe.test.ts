@@ -128,16 +128,21 @@ describe('Befund C: Positionen schließen ohne fremde Stückzahl', () => {
     const ab = text.indexOf("tr.querySelector('[data-exit]')");
     expect(ab).toBeGreaterThan(0);
     const block = text.slice(ab, ab + 400);
-    expect(block).toContain('positionSchliessen(');
+    // Seit 02.01.2027 über die Rückfrage: positionExit → positionSchliessen.
+    expect(block).toContain('positionExit(p, live)');
     expect(block).not.toContain('manualTrade(');
+    const exit = text.slice(text.indexOf('function positionExit('), text.indexOf('function handelsMeldung('));
+    expect(exit).toContain("positionSchliessen(p.symbol, p.side === 'short' ? 'buy' : 'sell')");
+    expect(exit).not.toContain('manualTrade(');
   });
 
   it('positionSchliessen sendet KEINE Menge', () => {
     const text = dashboard();
     const ab = text.indexOf('async function positionSchliessen');
     expect(ab).toBeGreaterThan(0);
-    const bis = text.indexOf('async function manualTrade', ab);
+    const bis = text.indexOf('let posAktion', ab);
     const block = text.slice(ab, bis);
+    expect(bis).toBeGreaterThan(ab);
     expect(block).toContain('await callTrade({ symbol, side });');
     expect(block).not.toContain('qty');
   });

@@ -388,6 +388,15 @@ input { accent-color: var(--ac); }
 /* KPI */
 .vbig { font-size: 23px; font-weight: 800; margin-top: 1px; }
 .smv { color: var(--t2); font-size: 13px; }
+/* .smv steht nach .c-rd/.c-gn und überschrieb deren Farbe — alle kleinen
+   Kennzahlen waren grau (02.01.2027). */
+.smv.c-gn { color: var(--gn); } .smv.c-rd { color: var(--rd); }
+
+/* Depotzeile: nur wo das Portfolio hinter dem Menü steckt (s. Breakpoint) */
+.depot-zeile { display: none; }
+.pos-sub.pos-frage td { font-size: 12px; color: var(--t1); }
+.pos-sub.pos-frage td.c-rd { color: var(--rd); }
+.btn:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
 .kpi { display: flex; flex-direction: column; gap: 3px; }
 
 /* ── Symbol-Monogramme (Owner 20.08.): Wiedererkennung ohne Fremd-Logos.
@@ -848,6 +857,14 @@ select.inp option { background: var(--card-solid); color: var(--t1); }
 @media (max-width: 900px), (pointer: coarse) and (max-width: 1200px) {
   .burg { display: block; }
   .app { flex-direction: column; padding: 10px; }
+  .depot-zeile {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; width: 100%; min-height: 44px;
+    padding: 10px 14px; margin-bottom: 8px; border: 1px solid var(--bd); border-radius: 12px;
+    background: var(--sd); color: var(--t2); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+  }
+  .depot-zeile b { font-size: 17px; color: var(--t1); }
+  .depot-zeile .dz-ab { margin-left: auto; font-size: 11px; color: var(--t3); }
+  .pos-act .hbtn { min-height: 40px; min-width: 84px; }
   .col-l, .col-r {
     position: fixed; top: 48px; bottom: 0; width: min(340px, 88vw);
     background: rgba(7, 11, 19, .9);

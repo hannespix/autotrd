@@ -40,6 +40,9 @@ describe('Spalten-Sortierung — Klick auf den Titel, auf/ab im Wechsel', () => 
 
   it('Trade-Historie: sortiert die DATEN — die Zeit-Spalte wäre als Text falsch', () => {
     expect(dashboard).toContain('case 0: return x.executedAt;');
+    // Kopf und Sortier-Index gehören zusammen: P&L ist Spalte 2 (default).
+    expect(dashboard).toContain('<th>Zeit</th><th>Sym</th><th>P&amp;L</th><th>Side</th><th>Qty</th><th>Preis</th>');
+    expect(dashboard).toMatch(/case 3: return x\.side;\s+case 4: return x\.qty;\s+case 5: return x\.price;/);
     expect(dashboard).toContain('default: return x.pnl ?? null; // offene Trades ohne P&L ⇒ ans Ende');
     expect(dashboard).toContain("if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir;");
   });

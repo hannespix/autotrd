@@ -16,6 +16,8 @@
  */
 
 import { sockelNotbremseLevel, type Position, type RiskConfig } from './strategy.js';
+import { umkehrBesitz, umkehrNotbremseLevel, umkehrParameterFuer } from './umkehr.js';
+import { classify } from './universe.js';
 
 export interface PositionLevels {
   /** Einstandskurs (Bezugslinie). */
@@ -55,6 +57,23 @@ export function positionLevels(p: Position, risk: RiskConfig): PositionLevels {
     return {
       entry,
       stop: sockelNotbremseLevel(entry, p.side ?? null),
+      stopKi: false,
+      stopAtr: false,
+      trail: null,
+      trailWartet: false,
+      target: null,
+      targetAtr: false,
+    };
+  }
+
+  /* Kurzfrist-Umkehr (Prüfbefund 02.01.2027): ebenfalls nur die Notbremse —
+   * verkauft wird vom Tageslauf bei Erholung oder nach der Frist. Ohne diesen
+   * Zweig versprach die Tabelle „Trailing löst beim nächsten Scan aus" und
+   * ein Kursziel, das die Engine gar nicht kennt. */
+  if (umkehrBesitz(p)) {
+    return {
+      entry,
+      stop: umkehrNotbremseLevel(entry, umkehrParameterFuer(classify(p.symbol))),
       stopKi: false,
       stopAtr: false,
       trail: null,

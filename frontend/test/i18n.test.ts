@@ -1223,6 +1223,10 @@ describe('Tranche 5m — Legende, Live-Status, Loadouts und Portfolio', () => {
       'buy', 'sell', 'short', 'pos', 'show', 'smooth', 'center',
       'act', 'amp', 'button', 'class', 'color', 'colspan', 'data', 'exit', 'font', 'hbtn',
       'smv', 'stag', 'style', 'sub', 'sym', 'var', 'vbig', 'weight',
+      // Rückfrage an der Position (02.01.2027): Zustände, Schlüssel-Endungen, ARIA
+      'fehler', 'frage', 'laeuft', 'eindecken', 'verkaufen', 'bestaetigen', 'alert', 'status',
+      // Depotzeile
+      'basis', 'mono',
     ]);
   });
 
@@ -1458,9 +1462,9 @@ describe('serverText — Server-Fehlercodes auflösen (Task #145)', () => {
     // Der Wächter darunter sucht `e.message` — der Cast `(e as …).message`
     // ging an ihm vorbei, deshalb stand hier monatelang der rohe Code.
     expect(dashboard).not.toMatch(/\(e as (?:Error|\{ message\?: string \})\)\??\.message/);
-    expect(dashboard).toContain('balance / (price * (1 + puffer) * (1 + feeRateForClass(klasse)))');
+    expect(dashboard).toContain('maxStueck(mtState.sym ?? \'\', balance, price)');
     // Eine Order zur Zeit — der Kauf wartet bis zu ~12 s auf den Fill.
-    expect(dashboard).toContain('if (knoepfe.some((b) => b.disabled)) return;');
+    expect(dashboard).toContain('if (mtOrderLaeuft) return;');
   });
 
   it('reicht Unbekanntes wortwörtlich durch — nie eine leere Meldung', () => {
