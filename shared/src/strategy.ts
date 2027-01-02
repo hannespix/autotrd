@@ -454,6 +454,10 @@ export const CORE_PCT_CAP = 90;
  * abzuschaffen: Er bleibt die Suchmaschine für die seltenen guten
  * Gelegenheiten und darf sich weiter beweisen.
  *
+ * NACHTRAG 02.01.2027: Die Messung trug nicht (6 Tage, und das Schattenbuch
+ * erfand bis 31.10. Geld). Der Sockel hält seitdem den S&P-500-Fonds statt
+ * der Rangliste — siehe `sockel.ts`. Der Anteil von 60 % bleibt.
+ *
  * Bestandskonten ohne das Feld bleiben bei 0 (kein Sockel) — eine
  * Kapitalumschichtung passiert nie stillschweigend.
  */

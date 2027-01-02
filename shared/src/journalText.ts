@@ -117,6 +117,8 @@ export function journalThese(e: JournalThesenFakten): string {
     );
   } else if (sc?.typ === 'momentum') {
     gruende.push('das Momentum-Ranking das Symbol gekürt hat');
+  } else if (sc?.typ === 'sockel') {
+    gruende.push('der ruhige Sockel dauerhaft im S&P 500 investiert bleibt');
   } else if (sc?.typ === 'umkehr') {
     gruende.push('der Kurs über seinem 200-Tage-Schnitt lag und gerade stark zurückgesetzt hatte (Kurzfrist-Umkehr)');
   } else if (sc?.typ) {

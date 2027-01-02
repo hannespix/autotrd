@@ -80,7 +80,7 @@ export const LOADOUTS: readonly Loadout[] = [
       'nachts. Diamond Hands, aber mit Stop-Loss — dein Depot-Onkel nickt ' +
       'anerkennend.',
     risiko:
-      'Niedrig: 60 % ruhiger Momentum-Sockel, kein Hebel, keine Shorts, enge ' +
+      'Niedrig: 60 % ruhiger S&P-500-Sockel, kein Hebel, keine Shorts, enge ' +
       'Tages-Notbremse (3 %). Langweilig ist hier Absicht.',
     einstellungen: bauEinstellungen({
       engine: {

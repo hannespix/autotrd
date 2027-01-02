@@ -254,7 +254,7 @@ export function pruefeBreaker(lage: BreakerLage, cfg: BreakerConfig): BreakerBef
       `Tages-Verlustgrenze erreicht: ${verlustPct.toFixed(2)} % gegen ${grenze} %. `
       + (cfg.flattenOnBreach
         ? 'Engine-Positionen werden geschlossen (Zwangs-Glattstellung); der '
-          + 'Momentum-Sockel bleibt stehen.'
+          + 'Sockel bleibt stehen.'
         : 'Keine neuen Einstiege. Bestehende Ausstiege laufen weiter — '
           + 'ein Zwangsverkauf würde Buchverluste zum schlechtesten Zeitpunkt festschreiben.')
       + hinweis,

@@ -93,17 +93,18 @@ describe('die Verdrahtung — alle drei Bücher rechnen mit derselben Mechanik',
     /* Ohne die Ausnahme könnte ein volles Depot (offenZahl == posLimit)
      * nie ans Zielgewicht zurück: Das Limit begrenzt, wie viele Positionen
      * OFFEN sind — ein Nachkauf ändert diese Zahl nicht. Beide Hüllen
-     * (Momentum-Wallet und Sockel) tragen dieselbe Regel. */
+     * (Momentum-Wallet und Sockel) trugen dieselbe Regel; der Sockel ist seit
+     * 02.01.2027 EIN Fonds und hat gar kein Positionslimit mehr. */
     expect(momentumRun.match(/if \(!aufstockung && offenZahl >= posLimit\) continue;/g) ?? [])
-      .toHaveLength(2);
-    expect(momentumRun.match(/if \(!aufstockung\) offenZahl \+= 1;/g) ?? []).toHaveLength(2);
+      .toHaveLength(1);
+    expect(momentumRun.match(/if \(!aufstockung\) offenZahl \+= 1;/g) ?? []).toHaveLength(1);
   });
 
   it('die Sockel-Besitzgrenze bleibt: Engine-Positionen kauft der Sockel weiter nicht', () => {
     // Der Nachschub-Umbau hat die Zeile umformuliert (aufstockung ==
     // sockel.has) — die Bedeutung muss identisch geblieben sein: Ein
     // Symbol, das die AKTIVE Engine hält, bleibt für Sockel-Käufe tabu.
-    expect(momentumRun).toContain('if (alle.has(o.symbol) && !aufstockung) continue;');
+    expect(momentumRun).toContain("if (p !== undefined && (p.core !== true || p.side === 'short')) return `${symbol}_anderweitig_gehalten`;");
   });
 
   it('Aufstockungen tragen das Flag — sonst lehnt der Buchungspfad sie still ab', () => {

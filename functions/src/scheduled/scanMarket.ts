@@ -79,6 +79,7 @@ import {
   type RegimeKante,
   bucketVerdict,
   DEFAULT_CORE_PCT,
+  KONFLUENZ_NUR_MESSUNG,
   convictionFactor,
   marketRegime,
   regimeEntryBlocked,
@@ -1685,7 +1686,9 @@ async function executeUserTrades(
         // Kurzfrist-Umkehr (Task 34): Dieses Wallet kauft nur noch im
         // Tageslauf. Der Scan führt Altbestand zu Ende (Exits, Stops,
         // Nachbuchungen), eröffnet aber nichts. Das Schattenbuch misst weiter.
-        if (echtesBuch && strategy.engine.mode === 'umkehr') return 'umkehr_modus';
+        // Seit 02.01.2027 gilt das auch für die Konfluenz selbst: Sie wird nur
+        // noch gemessen (`KONFLUENZ_NUR_MESSUNG`).
+        if (echtesBuch && (strategy.engine.mode === 'umkehr' || KONFLUENZ_NUR_MESSUNG)) return 'umkehr_modus';
         // Die Notbremse steht VOR allen anderen Prüfungen: Wenn das Konto
         // heute genug verloren hat, ist jede weitere Abwägung müßig. Der
         // Zähler steht bewusst nicht hier — er zählt je KONTO, nicht je

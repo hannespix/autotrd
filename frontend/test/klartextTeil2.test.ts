@@ -27,9 +27,9 @@ describe('Klartext Teil 2 — Texte sagen, was der Code tut', () => {
     expect(EN['ew.kiWirkungTitel']).toMatch(/^For three trading days/);
   });
 
-  it('Momentum handelt als Sockel echtes Kapital — kein „Probedepot ohne echtes Geld"', () => {
-    expect(INFO_DE['momentum']?.d).toContain('handelt dieselbe Regel aber mit echtem Kapital');
-    expect(INFO_EN['momentum']?.d).toContain('does trade real capital');
+  it('Momentum handelt seit 02.01.2027 nicht mehr — die Karte sagt es, samt dem, was vorher galt', () => {
+    expect(INFO_DE['momentum']?.d).toContain('Bis zum 02.01.2027 handelte dieselbe Regel auch im ruhigen Sockel; seitdem liegt er im S&P-500-Fonds');
+    expect(INFO_EN['momentum']?.d).toContain('since then the core sits in the S&P 500 fund');
   });
 
   it('Stress sperrt Einstiege, nicht Trades (Ausstiege laufen weiter)', () => {

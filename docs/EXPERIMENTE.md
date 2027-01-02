@@ -44,6 +44,35 @@ nichts.
 Symbol-Wochen aus 3 Kalenderwochen, das KI-Gewicht bei 0 wirksamen von 651
 Fällen; MK2 ist weiter nicht ablesbar, MK3 nicht gestartet. Alle vier: warten.
 
+## Entscheidungen des Owners ohne Schattenphase
+
+**02.01.2027 — Sockel auf S&P-500-Fonds, Konfluenz nur noch Messung, Umkehr
+höchstens 40 %.** Kein Experiment, sondern eine Entscheidung nach der
+Gesamtprüfung: Die Regel „erst Schatten, dann live" galt hier bewusst nicht,
+weil nicht eine neue Kante behauptet, sondern eine unbelegte beendet wird.
+
+- Anlass: US-Aktien im Sockel −2,10 % je eingesetztem Dollar (n=380), das
+  Schattenbuch seit 31.10.2026 −15,6 % (11 Trades) gegen −4,0 % beim S&P 500.
+  Über 120.000 Konfluenz-Signale lagen vor Kosten bei null.
+- Erwartung: Marktrendite auf 60 % des Kontos, keine Kante. Größter Rückgang
+  des Index seit 2001: 55 %. Der Trendfilter (24 %) wurde nicht gewählt.
+- Vergleich: Das Momentum-Schattenbuch läuft unverändert weiter
+  (`meta/momentumBook`). Entschieden wird am **04.01.2028** nach 12 Monaten.
+- Zurück zur Rangliste nur, wenn sie bis dahin nach Kosten mindestens
+  5 Prozentpunkte vor SPY liegt, der Vorsprung ohne den besten Titel bleibt
+  und ein getrennter Kritiker ihn nicht widerlegt.
+- Umkehr: Urteil erst ab 200 Signalen an mindestens 60 Handelstagen ab dem
+  04.01.2027, je Signaltag geclustert, gegen SPY über dieselben Haltetage.
+  Abbruch (nur noch Schatten), wenn die Obergrenze des 80-%-Intervalls
+  darunter unter 0 liegt.
+- Achtung bei Auswertungen: `quelle: sockel` enthält bis 02.01.2027 die
+  Rangliste, danach den Fonds. Nicht zusammenrechnen.
+- Die Konfluenz handelt auf keinem Konto mehr, auch nicht die KI-Proben und
+  die Gate-Zähler, die an echten Einstiegen hingen. Sie speisen sich ab jetzt
+  allein aus dem Schattenbuch.
+- Die 40 % sind die Bemessungsgrundlage je Kauf, kein harter Deckel über alle
+  Umkehr-Positionen zusammen; bei fallenden Kursen kann der Anteil abweichen.
+
 ## Fehlerbehebungen, die Messungen berühren
 
 | Datum | Fehler | Folge für die Messung |
@@ -52,4 +81,5 @@ Fällen; MK2 ist weiter nicht ablesbar, MK3 nicht gestartet. Alle vier: warten.
 | 24.12.2026 | Füllte eine schließende Order nach dem ersten Teilfill weiter, buchte `fillSync` den Rest nicht. | Am 22.12. blieben dadurch bei zwei Werten zu viele Stücke im Buch stehen. Verkaufserlös und Ergebnis dieser Stücke fehlen in der Sockel-Statistik. |
 | 25.12.2026 | `routeOrder` gab den Rest einer teilgefüllten Verkaufsorder als storniert aus, während der Storno noch lief (#594). | Ursache des Fehlbestands vom 22.12.; ab dem 25.12. wird die Endmenge gebucht. |
 | 26.12.2026 | Derselbe Fehler in der Schutz-Stop-Pflege des Scans: Ein teilgefüllter Stop wurde mit der Menge vor dem Storno gebucht, auch wenn danach noch Stücke füllten. | Beim Lesen des Codes gefunden, kein Fall aus dem Betrieb bekannt. Messungen bleiben unverändert. |
+| 02.01.2027 | Verkäufe im Momentum- und Sockel-Lauf ohne Kurs wurden auf Konten ohne Broker zum Einstand gebucht (#599). | Der Verlust dieser Trades fehlt in der Sockel-Statistik; wie viele es waren, ist nicht feststellbar. |
 | 01.01.2027 | Der Terminkalender führte sechs von 16 FOMC-Terminen falsch und setzte den US-Arbeitsmarktbericht immer auf den ersten Freitag (am 01.01. statt am 08.01.2027). | Keine für den Handel: Der Kalender wird nur angezeigt und in `meta/health` geschrieben. Wer ihn später auswertet, darf `bevorstehend` erst ab diesem Datum verwenden. |
