@@ -19,6 +19,7 @@ import { FieldPath, FieldValue, getFirestore, Timestamp } from 'firebase-admin/f
 import { logger } from 'firebase-functions/v2';
 import {
   DEFAULT_MARGIN_RATE,
+  KRYPTO_LIMIT_PUFFER,
   classify,
   currencyForSymbol,
   effectivePriceForClass,
@@ -500,7 +501,7 @@ export interface TradeResult {
  * Klassen-Regler) — nicht dieser Puffer. Saubere Fortsetzung: Grenzpreis
  * aus Alpacas eigenem Ask statt aus Yahoo.
  */
-export const UMKEHR_KRYPTO_LIMIT_PUFFER = 0.005;
+export const UMKEHR_KRYPTO_LIMIT_PUFFER = KRYPTO_LIMIT_PUFFER;
 
 /**
  * Wartefenster für MARKET-Einstiege der Kurzfrist-Umkehr (10.11.).
@@ -679,12 +680,18 @@ export async function offeneEinstiegsSymbole(uid: string): Promise<Set<string>> 
 }
 
 /**
- * Grenzpreis eines Krypto-EINSTIEGS (pur). Umkehr: Kurs + Puffer (sofort
- * ausführbar, gedeckelt). Alle anderen Wege: Maker-Limit am Kurs (Hebel 1b,
- * unverändert). Ausstiege erreichen diese Funktion nie (nur `eroeffnet`).
+ * Grenzpreis eines Krypto-EINSTIEGS (pur). Umkehr und Handkauf: Kurs +
+ * Puffer (sofort ausführbar, gedeckelt). Alle anderen Wege: Maker-Limit am
+ * Kurs (Hebel 1b, unverändert). Ausstiege erreichen diese Funktion nie (nur
+ * `eroeffnet`).
+ *
+ * Handkauf (Owner-Meldung 02.01.): Zwei ETH-Käufe endeten mit
+ * `broker_kein_fill` — das Limit lag exakt am Yahoo-Kurs, und ob Alpacas
+ * Briefkurs gerade darunter liegt, ist Zufall. Wer „Kaufen" bestätigt, will
+ * die Position und nicht 0,1 % Maker-Ersparnis.
  */
 export function kryptoEinstiegsLimit(preis: number, side: 'buy' | 'sell', quelle: string | null): number {
-  if (quelle === 'umkehr' && side === 'buy') {
+  if ((quelle === 'umkehr' || quelle === 'hand') && side === 'buy') {
     if (!Number.isFinite(preis) || preis <= 0) return 0;
     // Nie UNTER dem Kurs (Red-Team H1): Der Kauf rundet auf den Tick ab — im
     // Band 1–2 $ verschwand der Puffer so ganz, bei 1,001 → 1,00 lag das
@@ -1424,8 +1431,8 @@ export async function executeTrade(
    * NUR Einstiege: Exits bleiben Market (das Routing erzwingt das
    * zusätzlich selbst). Gebucht wird weiterhin die Taker-Gebühr der
    * Klasse — lieber zu viel Reibung einplanen als zu wenig.
-   * Ausnahme seit 27.10.: Umkehr-Einstiege bekommen einen sofort
-   * ausführbaren Grenzpreis (Kurs + 0,5 %, siehe kryptoEinstiegsLimit). */
+   * Ausnahme seit 27.10. (Umkehr) und 02.01. (Handkauf): ein sofort
+   * ausführbarer Grenzpreis (Kurs + 0,5 %, siehe kryptoEinstiegsLimit). */
   const limitPreis =
     eroeffnet && klasse === 'crypto' ? kryptoEinstiegsLimit(req.price, req.side, einstiegFruh) : 0;
 

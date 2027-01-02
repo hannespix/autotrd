@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 
+import { bucketKey, einstiegsQuelle } from '../../shared/src/index.js';
 import { alpacaOrder, rundeLimitPreis } from '../src/core/alpacaBroker.js';
 import { UMKEHR_KRYPTO_LIMIT_PUFFER, UMKEHR_MARKET_WARTE, einstiegsWarteFenster, kryptoEinstiegsLimit } from '../src/core/broker.js';
 import {
@@ -179,6 +180,13 @@ describe('Umkehr-Krypto-Einstieg: grenzbewehrter Taker statt Maker-Limit (27.10.
     expect(UMKEHR_KRYPTO_LIMIT_PUFFER).toBe(0.005);
     expect(kryptoEinstiegsLimit(100, 'buy', 'umkehr')).toBe(100.5);
     expect(kryptoEinstiegsLimit(0.5, 'buy', 'umkehr')).toBe(0.5025);
+  });
+  it('Handkauf: derselbe Puffer — wer „Kaufen" bestätigt, will die Position (Owner 02.01., ETH)', () => {
+    expect(kryptoEinstiegsLimit(1528.63, 'buy', 'hand')).toBe(1536.27);
+    expect(kryptoEinstiegsLimit(1528.63, 'sell', 'hand')).toBe(rundeLimitPreis(1528.63, 'sell'));
+    // Was trade.ts mitgibt, wird wirklich als Handkauf gelesen (Anschluss).
+    const bucket = bucketKey({ assetClass: 'crypto', timeframe: 'daily', signature: 'manuell', side: 'long' });
+    expect(einstiegsQuelle({ source: 'manual', bucket })).toBe('hand');
   });
   it('alle anderen Wege bleiben Maker-Limit am Kurs (Hebel 1b unverändert)', () => {
     expect(kryptoEinstiegsLimit(100, 'buy', 'konfluenz')).toBe(rundeLimitPreis(100, 'buy'));

@@ -1645,6 +1645,25 @@ export const DE = {
   'srv.tageslimitTrades': 'Tageslimit von {0} Trades erreicht',
   'srv.positionslimitErreicht': 'Positionslimit erreicht ({0} offene Positionen) — erst schließen, dann neu eröffnen.',
   'srv.nichtAusgefuehrt': 'Nicht ausgeführt: {0}',
+  'grund.broker_kein_fill': 'Der Broker hat die Order im Wartefenster nicht ausgeführt. Ein Einstieg wird storniert, ein Ausstieg kann beim Broker weiterarbeiten. Vor einem neuen Versuch kurz die Positionen prüfen.',
+  'grund.broker_order_laeuft': 'Die Order arbeitet noch beim Broker. Bitte nicht erneut senden.',
+  'grund.broker_exit_laeuft': 'Für dieses Symbol läuft schon eine schließende Order beim Broker.',
+  'grund.broker_schutz_storno_offen': 'Der Schutz-Stop beim Broker wird gerade storniert — in einer Minute erneut versuchen.',
+  'grund.broker_stuecke_reserviert': 'Die Stücke sind beim Broker noch durch eine andere Order reserviert — gleich erneut versuchen.',
+  'grund.broker_duplicate_ohne_fill': 'Diese Order kennt der Broker schon, sie ist aber nicht ausgeführt. Bitte das Broker-Depot prüfen.',
+  'grund.broker_kennt_symbol_nicht': 'Der Broker kennt dieses Symbol nicht.',
+  'grund.broker_nicht_handelbar': 'Dieses Symbol ist beim Broker gerade nicht handelbar.',
+  'grund.broker_nicht_shortbar': 'Dieses Symbol lässt sich beim Broker nicht leerverkaufen.',
+  'grund.broker_broker_fehler': 'Der Broker hat die Order abgelehnt oder nicht geantwortet. Sie kann trotzdem angekommen sein — vor einem neuen Versuch das Broker-Depot prüfen.',
+  'grund.einstieg_order_laeuft': 'Für dieses Symbol arbeitet schon eine Kauf-Order beim Broker.',
+  'grund.fill_schon_gebucht': 'Diese Order ist bereits gebucht.',
+  'grund.position_existiert': 'In diesem Symbol ist schon eine Position offen.',
+  'grund.keine_position': 'In diesem Symbol ist keine Position offen.',
+  'grund.qty_unter_1': 'Die Stückzahl ist zu klein.',
+  'grund.zu_wenig_cash': 'Das Guthaben reicht nicht aus.',
+  'grund.zu_wenig_kaufkraft': 'Die Kaufkraft reicht nicht aus.',
+  'grund.kein_preis': 'Für dieses Symbol liegt kein Kurs vor.',
+  'grund.short_nachverkauf_verboten': 'In diesem Symbol ist schon ein Short offen — er lässt sich nicht vergrößern.',
   'srv.hoechstensNachtragLaeufe': 'Höchstens {0} Nachtrag-Läufe am Tag',
   'srv.keinVerwertbaresKapital': 'Der Broker meldet kein verwertbares Kapital (Status {0}).',
   'srv.resetBestaetigen': 'Zum Bestätigen „{0}" eingeben — der Reset lässt sich nicht rückgängig machen.',
@@ -2065,6 +2084,25 @@ export const EN: Partial<Record<TextSchluessel, string>> = {
   'srv.tageslimitTrades': 'Daily limit of {0} trades reached',
   'srv.positionslimitErreicht': 'Position limit reached ({0} open positions) — close first, then reopen.',
   'srv.nichtAusgefuehrt': 'Not executed: {0}',
+  'grund.broker_kein_fill': 'The broker did not fill the order in time. An entry is cancelled, an exit may keep working at the broker. Check your positions before trying again.',
+  'grund.broker_order_laeuft': 'The order is still working at the broker. Please do not send it again.',
+  'grund.broker_exit_laeuft': 'A closing order for this symbol is already working at the broker.',
+  'grund.broker_schutz_storno_offen': 'The protective stop at the broker is being cancelled — try again in a minute.',
+  'grund.broker_stuecke_reserviert': 'The shares are still reserved by another order at the broker — try again shortly.',
+  'grund.broker_duplicate_ohne_fill': 'The broker already knows this order, but it has not been filled. Please check the broker account.',
+  'grund.broker_kennt_symbol_nicht': 'The broker does not know this symbol.',
+  'grund.broker_nicht_handelbar': 'This symbol is currently not tradable at the broker.',
+  'grund.broker_nicht_shortbar': 'This symbol cannot be sold short at the broker.',
+  'grund.broker_broker_fehler': 'The broker rejected the order or did not respond. It may still have arrived — check the broker account before trying again.',
+  'grund.einstieg_order_laeuft': 'A buy order for this symbol is already working at the broker.',
+  'grund.fill_schon_gebucht': 'This order has already been booked.',
+  'grund.position_existiert': 'A position in this symbol is already open.',
+  'grund.keine_position': 'There is no open position in this symbol.',
+  'grund.qty_unter_1': 'The quantity is too small.',
+  'grund.zu_wenig_cash': 'Not enough cash.',
+  'grund.zu_wenig_kaufkraft': 'Not enough buying power.',
+  'grund.kein_preis': 'No price is available for this symbol.',
+  'grund.short_nachverkauf_verboten': 'This symbol already has an open short — it cannot be enlarged.',
   'srv.hoechstensNachtragLaeufe': 'At most {0} backfill runs per day',
   'srv.keinVerwertbaresKapital': 'The broker reports no usable capital (status {0}).',
   'srv.resetBestaetigen': 'Type "{0}" to confirm — the reset cannot be undone.',
@@ -3377,7 +3415,14 @@ export function serverText(e: unknown): string {
   const code = trenn < 0 ? roh : roh.slice(0, trenn);
   if (/^srv\.\w+$/.test(code) && code in DE) {
     const text = t(code as TextSchluessel);
-    return trenn < 0 ? text : text.replaceAll('{0}', roh.slice(trenn + 1));
+    if (trenn < 0) return text;
+    const wert = roh.slice(trenn + 1);
+    /* Nicht ausgeführte Trades tragen den Maschinen-Grund der Engine
+     * (`broker_kein_fill`) — der gehört übersetzt, nicht abgedruckt
+     * (Owner-Meldung 02.01.). Unbekannte Gründe bleiben lesbar stehen. */
+    const grund = `grund.${wert}`;
+    const klar = code === 'srv.nichtAusgefuehrt' && grund in DE ? t(grund as TextSchluessel) : wert;
+    return text.replaceAll('{0}', klar);
   }
   return roh;
 }

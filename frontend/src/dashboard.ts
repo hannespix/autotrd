@@ -19,6 +19,8 @@ import {
   MAX_RISK_PER_TRADE_PCT,
   MIN_EDGE_MULTIPLE,
   NEWS_VETO_WINDOW_SEC,
+  KRYPTO_LIMIT_PUFFER,
+  feeRateForClass,
   PAPER_FEE_RATE,
   adviseStrategy,
   aggregateBars,
@@ -8625,7 +8627,7 @@ async function schliessePositionen(symbole: string[]): Promise<void> {
       await callTrade({ symbol: sym, side: pos?.side === 'short' ? 'buy' : 'sell' });
       ok += 1;
     } catch (e) {
-      fehler.push(`${sym}: ${(e as Error).message}`);
+      fehler.push(`${sym}: ${serverText(e)}`);
     }
   }
   out.innerHTML =
@@ -11477,19 +11479,26 @@ async function positionSchliessen(symbol: string, side: 'buy' | 'sell'): Promise
     await callTrade({ symbol, side });
     hint.textContent = `${t('mtr.positionGeschlossen')}: ${symbol} — ${t('mtr.inklGebuehren')}`;
   } catch (e) {
-    hint.textContent = (e as { message?: string }).message ?? t('mtr.orderFehlgeschlagen');
+    hint.textContent = serverText(e) || t('mtr.orderFehlgeschlagen');
   }
 }
 
 async function manualTrade(symbol: string, side: 'buy' | 'sell'): Promise<void> {
   const hint = $('mtHint');
+  const knoepfe = [$('mtBuy'), $('mtSell')] as HTMLButtonElement[];
+  // Eine Order zur Zeit: Ein Krypto-Kauf wartet bis zu ~12 s auf den Fill —
+  // ein zweiter Klick in der nächsten Minute wäre eine ZWEITE Order.
+  if (knoepfe.some((b) => b.disabled)) return;
+  for (const b of knoepfe) b.disabled = true;
   hint.textContent = t('mtr.sendeOrder');
   try {
     const qty = eingabeStueckzahl(($('mQty') as HTMLInputElement).value);
     await callTrade({ symbol, side, ...(side === 'buy' ? { qty } : {}) });
     hint.textContent = `${side === 'buy' ? t('mtr.gekauft') : t('mtr.verkauft')}: ${symbol} — ${t('mtr.inklGebuehren')}`;
   } catch (e) {
-    hint.textContent = (e as { message?: string }).message ?? t('mtr.orderFehlgeschlagen');
+    hint.textContent = serverText(e) || t('mtr.orderFehlgeschlagen');
+  } finally {
+    for (const b of knoepfe) b.disabled = false;
   }
 }
 
@@ -11623,7 +11632,11 @@ function wireManualTrade(): void {
     const price = mtState.price;
     const balance = st?.wallet?.paperBalance ?? 0;
     if (price === null || price <= 0) return;
-    const max = Math.floor(balance / (price * (1 + PAPER_FEE_RATE)));
+    // Krypto-Käufe gehen mit Preis-Puffer raus und kosten die Klassengebühr —
+    // ohne beides in „Max" reichte die Deckung im schlechtesten Fall nicht.
+    const klasse = mtState.sym !== null ? classify(mtState.sym) : undefined;
+    const puffer = klasse === 'crypto' ? KRYPTO_LIMIT_PUFFER : 0;
+    const max = Math.floor(balance / (price * (1 + puffer) * (1 + feeRateForClass(klasse))));
     ($('mQty') as HTMLInputElement).value = String(Math.max(1, max));
     mtDisarm();
     mtRecompute();
@@ -12721,7 +12734,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
         $('predPop').hidden = true;
         return loadPredictionForSymbol();
       })
-      .catch((e) => alert(`${t('chart.lblPrognose')}: ${(e as Error).message}`));
+      .catch((e) => alert(`${t('chart.lblPrognose')}: ${serverText(e)}`));
   });
   $('ppDel').addEventListener('click', () => {
     if (!st) return;
@@ -12732,7 +12745,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
         drawPredictionArrow();
         applyOverlays();
       })
-      .catch((e) => alert(`${t('chart.lblPrognose')}: ${(e as Error).message}`));
+      .catch((e) => alert(`${t('chart.lblPrognose')}: ${serverText(e)}`));
   });
 
   // Options-Modal (⚙): Element-Toggles sofort wirksam, Wallet-Basics via saveStrategy
@@ -12793,7 +12806,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
         renderLiveStatus(null, true);
       })
       .catch((e) => {
-        $('lvOut').innerHTML = `<div class="hint">${escText((e as Error).message)}</div>`;
+        $('lvOut').innerHTML = `<div class="hint">${escText(serverText(e))}</div>`;
       })
       .finally(() => {
         btn.disabled = false;
@@ -12811,7 +12824,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
         ladeLiveStatus();
       })
       .catch((e) => {
-        $('lvOut').innerHTML = `<div class="hint">${escText((e as Error).message)}</div>`;
+        $('lvOut').innerHTML = `<div class="hint">${escText(serverText(e))}</div>`;
       })
       .finally(() => {
         btn.disabled = false;
@@ -12866,7 +12879,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
           `${escText(r.meldung)}</div>`;
       })
       .catch((e) => {
-        $('bkOut').innerHTML = `<div class="hint">${escText((e as Error).message)}</div>`;
+        $('bkOut').innerHTML = `<div class="hint">${escText(serverText(e))}</div>`;
       })
       .finally(() => {
         btn.disabled = false;
@@ -12881,7 +12894,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
         $('bkOut').innerHTML = `<div class="hint">✓ ${escText(r.meldung)}</div>`;
       })
       .catch((e) => {
-        $('bkOut').innerHTML = `<div class="hint">${escText((e as Error).message)}</div>`;
+        $('bkOut').innerHTML = `<div class="hint">${escText(serverText(e))}</div>`;
       })
       .finally(() => {
         btn.disabled = false;
@@ -12916,7 +12929,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
         $('bkOut').innerHTML = `<div class="hint">${teile.join(' ')}</div>`;
       })
       .catch((e) => {
-        $('bkOut').innerHTML = `<div class="hint">${escText((e as Error).message)}</div>`;
+        $('bkOut').innerHTML = `<div class="hint">${escText(serverText(e))}</div>`;
       })
       .finally(() => {
         btn.disabled = false;
@@ -12931,7 +12944,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
         $('bkOut').innerHTML = renderBrokerStatus(r);
       })
       .catch((e) => {
-        $('bkOut').innerHTML = `<div class="hint">${escText((e as Error).message)}</div>`;
+        $('bkOut').innerHTML = `<div class="hint">${escText(serverText(e))}</div>`;
       })
       .finally(() => {
         btn.disabled = false;
@@ -12967,7 +12980,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
         }
       })
       .catch((e) => {
-        $('txOut').innerHTML = `<div class="hint">${escText((e as Error).message)}</div>`;
+        $('txOut').innerHTML = `<div class="hint">${escText(serverText(e))}</div>`;
       })
       .finally(() => {
         btn.disabled = false;
@@ -12990,7 +13003,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
       })
       .catch((err) => {
         btn.disabled = false;
-        btn.textContent = (err as Error).message;
+        btn.textContent = serverText(err);
       });
   });
   $('rsGo').addEventListener('click', () => {
@@ -13012,7 +13025,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
         ($('rsWord') as HTMLInputElement).value = '';
       })
       .catch((e) => {
-        $('rsMsg').textContent = (e as Error).message;
+        $('rsMsg').textContent = serverText(e);
         btn.disabled = false;
       });
   });
@@ -13027,7 +13040,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
     $('optMsg').textContent = t('mt.speichere');
     void saveStrategy(strategy)
       .then(() => ($('optMsg').textContent = `✓ ${t('mt.gespeichert')}`))
-      .catch((e) => ($('optMsg').textContent = (e as Error).message));
+      .catch((e) => ($('optMsg').textContent = serverText(e)));
   });
   /* UI-Audit 05.08.: Das Modal mischt drei Speicher-Semantiken — die
    * Anzeige-Optionen oben speichern sofort, dieser Block erst per Knopf,
@@ -13083,7 +13096,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
         renderKlassenRat();
         $('owClsMsg').textContent = `✓ ${rat.aenderungen} ${t('mt.gewichteUebernommen')}`;
       })
-      .catch((e) => ($('owClsMsg').textContent = (e as Error).message));
+      .catch((e) => ($('owClsMsg').textContent = serverText(e)));
   });
 
   $('bkrReset').addEventListener('click', () => {
@@ -13094,7 +13107,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
           ? t('mt.geloest')
           : t('mt.warNichtAusgeloest');
       })
-      .catch((e) => ($('bkrMsg').textContent = (e as Error).message));
+      .catch((e) => ($('bkrMsg').textContent = serverText(e)));
   });
 
   $('owCheck').addEventListener('click', () => renderAdvice());
@@ -13117,7 +13130,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
         renderAdvice(); // und erneut prüfen — die Liste muss sichtbar schrumpfen
         $('advMsg').textContent = `✓ ${gewaehlt.length} ${t('mt.uebernommen')}`;
       })
-      .catch((e) => ($('advMsg').textContent = (e as Error).message));
+      .catch((e) => ($('advMsg').textContent = serverText(e)));
   });
 
   // Bewährte Einstellungen (MU3): erst Unterschiede zeigen, dann übernehmen.
@@ -13157,7 +13170,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
         openOptions(); // Formular auf die übernommenen Werte ziehen
         $('bpMsg').textContent = t('mt.uebernommenBp');
       })
-      .catch((e) => ($('bpMsg').textContent = (e as Error).message));
+      .catch((e) => ($('bpMsg').textContent = serverText(e)));
   });
 
   // Loadouts (MU4): Karten-Klicks per Delegation — die Liste wird neu gebaut.
@@ -13172,7 +13185,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
           renderLoadouts();
           $('loMsg').textContent = t('mt.loadoutGeloescht');
         })
-        .catch((err) => ($('loMsg').textContent = (err as Error).message));
+        .catch((err) => ($('loMsg').textContent = serverText(err)));
       return;
     }
     const btn = ziel.closest('[data-lo]') as HTMLElement | null;
@@ -13242,7 +13255,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
         openOptions(); // Formular auf die neuen Werte ziehen
         $('loMsg').textContent = `✓ „${titel}" ${t('mt.loadoutUebernommen')}`;
       })
-      .catch((e2) => ($('loMsg').textContent = (e2 as Error).message));
+      .catch((e2) => ($('loMsg').textContent = serverText(e2)));
   });
   $('loSave').addEventListener('click', () => {
     if (!st) return;
@@ -13266,7 +13279,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
         $('loMsg').textContent = `✓ „${name}" ${t('mt.gesichert')}.`;
         ladeLoadouts();
       })
-      .catch((e2) => ($('loMsg').textContent = (e2 as Error).message));
+      .catch((e2) => ($('loMsg').textContent = serverText(e2)));
   });
 
   // Multi-Chart-Raster: Umschalter 1/2/4 + Lock fürs Haupt-Chart
