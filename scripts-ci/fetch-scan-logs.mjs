@@ -13,10 +13,13 @@
  * seit 22.10. wählbar: Der Umkehr-Abendlauf scheiterte geplant (Scheduler
  * code 13) und beim Deploy-Anstoß (HTTP 500), und keine Zeile davon war
  * ohne GCP-Konsole lesbar. Dependency-frei (gcp-lite), damit
- * es wie invoke-scan.mjs ohne npm ci in Workflows laufen kann. Log-Payloads
- * werden 1:1 ausgegeben — unsere Functions loggen nie Secrets (CLAUDE.md §7).
+ * es wie invoke-scan.mjs ohne npm ci in Workflows laufen kann. Unsere
+ * Functions loggen nie Secrets (CLAUDE.md §7), wohl aber Nutzer-Kennungen —
+ * und dieses Job-Log ist ÖFFENTLICH. Jede Zeile läuft deshalb durch
+ * `neueMaskierung()` (02.01.2027).
  */
 
+import { neueMaskierung } from './maskiere.mjs';
 import { gfetch, mintAccessToken, projectFromFirebaserc, readServiceAccount } from './gcp-lite.mjs';
 
 const minutes = Number(process.argv[2] ?? 30);
@@ -37,6 +40,14 @@ if (!Number.isFinite(minutes) || !Number.isFinite(ende) || ende < 0 || ende >= m
 const suche = process.argv[6] ?? '';
 if (suche && !/^[A-Za-z0-9ÄÖÜäöüß _.:()-]{1,60}$/.test(suche)) {
   console.error('Ungültiger Suchtext (erlaubt: Buchstaben, Ziffern, Leerzeichen, _ . : ( ) -, höchstens 60 Zeichen)');
+  process.exit(2);
+}
+
+// Die Eingaben stehen ebenfalls im öffentlichen Log — nach einer uid zu suchen
+// hieße, sie dort zu veröffentlichen.
+const maskiere = neueMaskierung();
+if (maskiere(suche) !== suche) {
+  console.error('Suche nach Nutzer-Kennungen ist gesperrt (öffentliches Log).');
   process.exit(2);
 }
 
@@ -74,5 +85,6 @@ for (const e of entries) {
   const payload =
     e.textPayload ??
     (e.jsonPayload ? JSON.stringify(e.jsonPayload) : JSON.stringify(e.protoPayload ?? {}));
-  console.log(`${e.timestamp} ${e.severity ?? ''} ${payload}`.slice(0, 3000));
+  // Erst maskieren, dann kürzen: Ein abgeschnittenes uid-Ende erkennt niemand mehr.
+  console.log(maskiere(`${e.timestamp} ${e.severity ?? ''} ${payload}`).slice(0, 3000));
 }

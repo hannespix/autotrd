@@ -191,7 +191,7 @@ export async function loescheKonto(target: string, ausgefuehrtVon: string): Prom
     });
 
   /* Broker aufräumen — nur Papier erreicht diesen Punkt (liveBrokerVerbunden
-   * wurde oben geprüft): Order-Sweep + `meta/brokerBindungen`-Freigabe.
+   * wurde oben geprüft): Order-Sweep + `admin/brokerBindungen`-Freigabe.
    * `trenneBroker` ist ein No-Op, wenn nie eine Verbindung bestand. */
   let broker: TrennErgebnis | undefined;
   try {
@@ -204,7 +204,7 @@ export async function loescheKonto(target: string, ausgefuehrtVon: string): Prom
 
   /* Audit AUSSERHALB des Ziel-Baums, VOR dem Löschen — der Baum, den der
    * Eintrag beschreibt, existiert gleich nicht mehr. Top-Level-Collection
-   * nach demselben Muster wie `admin/quotas-{uid}`/`meta/brokerBindungen`:
+   * nach demselben Muster wie `admin/quotas-{uid}`/`admin/brokerBindungen`:
    * die uid steht als FELD, nicht als Pfad-Präfix. */
   const email = await getAuth()
     .getUser(target)
