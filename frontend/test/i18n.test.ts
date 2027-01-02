@@ -1462,7 +1462,7 @@ describe('serverText — Server-Fehlercodes auflösen (Task #145)', () => {
     // Der Wächter darunter sucht `e.message` — der Cast `(e as …).message`
     // ging an ihm vorbei, deshalb stand hier monatelang der rohe Code.
     expect(dashboard).not.toMatch(/\(e as (?:Error|\{ message\?: string \})\)\??\.message/);
-    expect(dashboard).toContain('maxStueck(mtState.sym ?? \'\', balance, price)');
+    expect(dashboard).toContain("handkaufMax(mtState.sym ?? '', mtState.price ?? 0, lage)");
     // Eine Order zur Zeit — der Kauf wartet bis zu ~12 s auf den Fill.
     expect(dashboard).toContain('if (mtOrderLaeuft) return;');
   });

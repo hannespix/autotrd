@@ -9,12 +9,21 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import {
   bucketKey,
   classify,
+  handMenge,
+  handkaufCode,
+  handkaufMax,
+  kontoWert,
   kursZuAlt,
+  positionValue,
+  pruefeHandkauf,
   tradableSymbols,
+  umkehrBesitz,
+  type Position,
   type Quote,
   type Strategy,
 } from '../../../shared/src/index.js';
-import { consumeQuota, executeTrade, resolveBrokerMode } from '../core/broker.js';
+import { consumeQuota, executeTrade, kapitalDeckel, resolveBrokerMode } from '../core/broker.js';
+import { brokerVerbindungLesend, verbindungUnlesbar } from '../core/orderRouting.js';
 import { ladeUniversumSymbole } from '../core/universumLeser.js';
 import { kontoTore, symbolSperreAusVermerk } from '../core/kontoTore.js';
 import { clampStrategyRisk, maxOpenPositions } from '../core/rulesTrading.js';
@@ -22,16 +31,19 @@ import { CALLABLE_OPTS } from '../core/appcheck.js';
 import { accessDeniedReason, accessLevelOfSnap, mayTradeSnap } from '../core/access.js';
 
 const DAILY_TRADE_LIMIT = 50;
-const MAX_QTY = 10_000;
+const DAILY_EXIT_LIMIT = 300;
+/** So lange hält ein laufender Handkauf weitere auf (Zeitlimit des Callables). */
+const KAUF_SPERRE_MS = 60_000;
 
 export const trade = onCall(CALLABLE_OPTS, async (request) => {
   const uid = request.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'srv.anmeldungErforderlich');
 
-  const { symbol, side, qty } = (request.data ?? {}) as {
+  const { symbol, side, qty, schliessen } = (request.data ?? {}) as {
     symbol?: unknown;
     side?: unknown;
     qty?: unknown;
+    schliessen?: unknown;
   };
   /* HANDELBARE Symbole, nicht bloß bekannte (04.08.).
    *
@@ -64,16 +76,17 @@ export const trade = onCall(CALLABLE_OPTS, async (request) => {
   if (side !== 'buy' && side !== 'sell') {
     throw new HttpsError('invalid-argument', 'srv.sideUngueltig');
   }
-  let qtyNum: number | undefined;
-  if (qty !== undefined && qty !== null) {
-    if (typeof qty !== 'number' || !Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) {
-      throw new HttpsError('invalid-argument', `srv.qtyGanzeZahl|${MAX_QTY}`);
-    }
-    qtyNum = qty;
-  }
+  /* Schließabsicht (Red-Team 02.01.2027): Hat der Stop die Position gerade
+   * selbst geschlossen, wurde aus „Short schließen" sonst ein neuer Kauf —
+   * und aus „Verkaufen" bei erlaubtem Leerverkauf ein Short. */
+  const nurSchliessen = schliessen === true;
 
-  if (!(await consumeQuota(uid, 'trades', DAILY_TRADE_LIMIT))) {
-    throw new HttpsError('resource-exhausted', `srv.tageslimitTrades|${DAILY_TRADE_LIMIT}`);
+  // Ausstiege haben ein eigenes, weites Limit: 50 abgelehnte Käufe dürfen
+  // keinen Verkauf aufhalten.
+  const ausstieg = side === 'sell' || nurSchliessen;
+  const limitTag = ausstieg ? DAILY_EXIT_LIMIT : DAILY_TRADE_LIMIT;
+  if (!(await consumeQuota(uid, ausstieg ? 'ausstiege' : 'trades', limitTag))) {
+    throw new HttpsError('resource-exhausted', `srv.tageslimitTrades|${limitTag}`);
   }
 
   const db = getFirestore();
@@ -127,14 +140,32 @@ export const trade = onCall(CALLABLE_OPTS, async (request) => {
   /* Positionsbestand EINMAL lesen: Er entscheidet, ob dieser Trade ein
    * Einstieg ist (neue Position) — und ob das Positionslimit greift. */
   const posSnap = await db.collection(`users/${uid}/positions`).get();
-  const hatPosition = posSnap.docs.some((d) => d.id === symbol);
+  const positionen = posSnap.docs.map((d) => ({ ...(d.data() as Position), symbol: d.id }));
+  const bestand = positionen.find((p) => p.symbol === symbol);
+  const hatPosition = bestand !== undefined;
+  if (nurSchliessen && (bestand === undefined || (side === 'buy') !== (bestand.side === 'short'))) {
+    throw new HttpsError('failed-precondition', 'srv.nichtsZuSchliessen');
+  }
   // Sockel-Positionen (core) zählen nicht — dieselbe Besitzgrenze wie im
   // Scan: Sie gehören dem Momentum-Lauf und blockieren nicht das Limit
   // der aktiv geführten Trades.
-  const offenAktiv = posSnap.docs.filter((d) => (d.data() as { core?: boolean }).core !== true).length;
+  const offenAktiv = positionen.filter((p) => p.core !== true).length;
 
+  /* JEDER Kauf, der keinen Short schließt, ist ein Einstieg — auch der
+   * Nachkauf (Prüfbefund 02.01.2027): Er lief bis dahin an Notbremse,
+   * Abgleich-Drift und Symbol-Sperre vorbei. */
+  const kauft = side === 'buy' && bestand?.side !== 'short';
+  let qtyNum: number | undefined;
+  // Nur beim Einstieg: Ein Ausstieg schließt immer alles und darf nie an einer Menge scheitern.
+  if (kauft && qty !== undefined && qty !== null) {
+    // Krypto in Bruchteilen (6 Stellen), alles andere ganz — nie still gerundet.
+    if (typeof qty !== 'number' || handMenge(symbol, qty) !== qty) {
+      throw new HttpsError('invalid-argument', 'srv.handkaufMenge');
+    }
+    qtyNum = qty;
+  }
   const istEinstieg =
-    (side === 'buy' && !hatPosition)
+    kauft
     || (side === 'sell' && strategy.signals.allowShort === true && !hatPosition);
   if (istEinstieg) {
     // Krypto unterliegt der PDT-Regel nicht (Prüfbefund 05.10.).
@@ -163,11 +194,27 @@ export const trade = onCall(CALLABLE_OPTS, async (request) => {
      * Limit längst aufhört. Nur NEUE Positionen — ein Verkauf und die
      * Bedienung bestehender Positionen bleiben frei. */
     const limit = maxOpenPositions(clamped);
-    if (offenAktiv >= limit) {
+    if (!hatPosition && offenAktiv >= limit) {
       throw new HttpsError(
         'failed-precondition',
         `srv.positionslimitErreicht|${offenAktiv}/${limit}`,
       );
+    }
+    /* Kein Handkauf IN eine Automatik-Position: Sockel und Umkehr haben eigene
+     * Ausstiege und einen eigenen Stop — die Stücke verschmölzen, und die
+     * Automatik verkaufte den Handkauf mit. */
+    if (bestand !== undefined && (bestand.core === true || umkehrBesitz(bestand))) {
+      throw new HttpsError('failed-precondition', 'srv.handkaufAutomatik');
+    }
+    /* Die Position steht nur im Buch, das Konto handelt aber beim Broker
+     * (Red-Team 02.01.2027): Der Nachkauf landete dort, der alte Teil nicht —
+     * danach hielte der Broker weniger als das Buch, jeder Verkauf schlüge
+     * fehl. Erst die Buch-Position verkaufen, dann neu kaufen. */
+    if (
+      bestand !== undefined && bestand.broker !== true
+      && ((await brokerVerbindungLesend(uid)) !== null || verbindungUnlesbar(uid))
+    ) {
+      throw new HttpsError('failed-precondition', 'srv.nachkaufNurBuch');
     }
   }
 
@@ -202,43 +249,85 @@ export const trade = onCall(CALLABLE_OPTS, async (request) => {
     );
   }
 
-  const result = await executeTrade(
-    {
-      uid,
-      symbol,
-      side,
-      price: quote.price,
-      // Kauf ohne qty: Positionsgröße aus maxPositionPct (wie die Engine);
-      // Verkauf schließt immer die ganze Position.
-      ...(side === 'buy' && qtyNum !== undefined ? { qty: qtyNum } : {}),
-      source: 'manual',
-      // Klassen-aufgelöste Stop/Take-Level (MA3-Fund 26.07.): Ohne die
-      // Klasse schrieb der Broker jedem Kauf die GLOBALEN Prozente als
-      // Level fest — Krypto-Profile griffen nie (Level haben Vorrang).
-      assetClass: classify(symbol),
-      // Manueller Verkauf ohne Position wird zum SHORT, wenn der User
-      // Leerverkäufe erlaubt hat (Opt-in) — sonst wie bisher 'keine_position'.
-      ...(side === 'sell' && strategy.signals.allowShort === true ? { openShort: true } : {}),
-      // Steckbrief fürs Meta-Labeling: Hand-Trades lernen als eigene Sorte.
-      // Bei Öffnungen relevant; bei Schließungen ignoriert ihn der Broker.
-      bucket: bucketKey({
+  /* Größe und Guthaben (Prüfbefund 02.01.2027): Mit eingetippter Menge ging
+   * der Handkauf an beiden Grenzen vorbei — auf einem Margin-Konto also auf
+   * Kredit. Ohne Menge bemisst `sizeOrder` wie bei der Engine; ein Nachkauf
+   * ohne Menge wäre am Bestand vorbei bemessen und wird abgewiesen. */
+  if (kauft && (qtyNum !== undefined || hatPosition)) {
+    const buch = (userSnap.get('wallet.paperBalance') as number | undefined) ?? 0;
+    const konto = {
+      bargeld: kapitalDeckel(userSnap.get('risk.abgleich'), buch, new Date().toISOString()),
+      wert: kontoWert(buch, positionen, new Map([[symbol, quote.price]])),
+      bestandWert: bestand ? positionValue(bestand, quote.price) : 0,
+    };
+    const grund = pruefeHandkauf(symbol, qtyNum ?? 0, quote.price, konto);
+    if (grund !== null) {
+      throw new HttpsError('failed-precondition', handkaufCode(grund, handkaufMax(symbol, quote.price, konto)));
+    }
+  }
+
+  /* Ein Handkauf zur Zeit je Konto (Red-Team 02.01.2027): Größe und Guthaben
+   * werden VOR der Buchung geprüft; vier gleichzeitige Aufrufe sahen alle
+   * dasselbe Bargeld und kauften zusammen das Vierfache. Die Sperre läuft
+   * von selbst ab, falls der Aufruf stirbt. Ausstiege berührt sie nie. */
+  const sperre = istEinstieg ? db.doc(`admin/handkauf-${uid}`) : null;
+  if (sperre) {
+    const frei = await db.runTransaction(async (tx) => {
+      const seit = Date.parse(String((await tx.get(sperre)).get('seit') ?? ''));
+      if (Date.now() - seit < KAUF_SPERRE_MS) return false;
+      tx.set(sperre, { seit: new Date().toISOString() });
+      return true;
+    });
+    if (!frei) throw new HttpsError('failed-precondition', 'srv.kaufLaeuft');
+  }
+
+  let result;
+  try {
+    result = await executeTrade(
+      {
+        uid,
+        symbol,
+        side,
+        price: quote.price,
+        // Kauf ohne qty: Positionsgröße aus maxPositionPct (wie die Engine);
+        // Verkauf schließt immer die ganze Position.
+        ...(side === 'buy' && qtyNum !== undefined ? { qty: qtyNum } : {}),
+        // Nachkauf in eine reine Buch-Position: Ohne das Flag lehnt der
+        // Buchungspfad ihn ab („Position schon offen"), während dieselbe
+        // Eingabe auf einem Broker-Konto durchging. Broker-Positionen brauchen
+        // es nicht — und behalten so die Doppelbuchungs-Sperre je Order.
+        ...(kauft && bestand !== undefined && bestand.broker !== true ? { aufstockung: true } : {}),
+        source: 'manual',
+        // Klassen-aufgelöste Stop/Take-Level (MA3-Fund 26.07.): Ohne die
+        // Klasse schrieb der Broker jedem Kauf die GLOBALEN Prozente als
+        // Level fest — Krypto-Profile griffen nie (Level haben Vorrang).
         assetClass: classify(symbol),
-        timeframe: 'daily',
-        signature: 'manuell',
-        side: side === 'sell' ? 'short' : 'long',
-      }),
-    },
-    clamped,
-    /* Lauf-Kennung des Handeingabe-Trades (M13).
-     *
-     * Minutengenau — und das ist hier die GEWOLLTE Semantik, nicht ein
-     * Kompromiss: Ein Doppelklick auf „Kaufen" soll nicht zwei Positionen
-     * eröffnen. Alpaca weist die zweite Order mit derselben Kennung ab.
-     * Die Kehrseite ist bekannt: Wer denselben Trade absichtlich zweimal
-     * will, muss die Minutengrenze abwarten. Für eine Handeingabe ist das
-     * die sichere Richtung. */
-    `man-${new Date().toISOString().slice(0, 16)}Z`,
-  );
+        // Manueller Verkauf ohne Position wird zum SHORT, wenn der User
+        // Leerverkäufe erlaubt hat (Opt-in) — sonst wie bisher 'keine_position'.
+        ...(side === 'sell' && strategy.signals.allowShort === true ? { openShort: true } : {}),
+        // Steckbrief fürs Meta-Labeling: Hand-Trades lernen als eigene Sorte.
+        // Bei Öffnungen relevant; bei Schließungen ignoriert ihn der Broker.
+        bucket: bucketKey({
+          assetClass: classify(symbol),
+          timeframe: 'daily',
+          signature: 'manuell',
+          side: side === 'sell' ? 'short' : 'long',
+        }),
+      },
+      clamped,
+      /* Lauf-Kennung des Handeingabe-Trades (M13).
+       *
+       * Minutengenau — und das ist hier die GEWOLLTE Semantik, nicht ein
+       * Kompromiss: Ein Doppelklick auf „Kaufen" soll nicht zwei Positionen
+       * eröffnen. Alpaca weist die zweite Order mit derselben Kennung ab.
+       * Die Kehrseite ist bekannt: Wer denselben Trade absichtlich zweimal
+       * will, muss die Minutengrenze abwarten. Für eine Handeingabe ist das
+       * die sichere Richtung. */
+      `man-${new Date().toISOString().slice(0, 16)}Z`,
+    );
+  } finally {
+    await sperre?.delete().catch(() => undefined);
+  }
   if (!result.executed) {
     throw new HttpsError('failed-precondition', `srv.nichtAusgefuehrt|${result.reason}`);
   }
