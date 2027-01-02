@@ -45,7 +45,7 @@ describe('Quelltext-Wächter', () => {
 
   it('beide Rebalancing-Schleifen fragen rebalanceJetzt UND rebalanceErledigt nach VERSUCHEN', () => {
     expect(quelle.match(/if \(!rebalanceJetzt\(hatBroker, aktienOffen\)\) \{/g)?.length).toBe(2);
-    expect(quelle.match(/\} else if \(rebalanceErledigt\(versucht, ausgefuehrt\)\) \{/g)?.length).toBe(2);
+    expect(quelle.match(/\} else if \(!verkaufWarten && rebalanceErledigt\(versucht, ausgefuehrt\)\) \{/g)?.length).toBe(2);
     expect(quelle.match(/versucht \+= 1;/g)?.length).toBe(4);
   });
 

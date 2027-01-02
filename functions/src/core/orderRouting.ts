@@ -259,8 +259,11 @@ export async function brokerVerbindungLesend(
     // Auch das NEGATIVE Ergebnis wird gemerkt: Konten ohne Broker sind der
     // Normalfall, und genau für sie wäre der Read je Trade reine Verschwendung.
     verbindungCache.set(uid, { bis: jetztMs + VERBINDUNG_TTL_MS, wert });
-    // Gelesen heißt: kein Lesefehler mehr, egal was drinstand.
-    unlesbar.delete(uid);
+    // Gelesen heißt: kein Lesefehler mehr — AUSSER das Geheimnis ging nicht
+    // auf (02.01.): Dann ist ein Broker hinterlegt, nur nicht benutzbar. Das
+    // ist ein Problem, nicht „kein Broker".
+    if (gespeichert && !secret) unlesbar.add(uid);
+    else unlesbar.delete(uid);
     return wert;
   } catch (err) {
     // Nicht lesbar heißt: nicht routen. Im eigenen Buch weiterhandeln ist

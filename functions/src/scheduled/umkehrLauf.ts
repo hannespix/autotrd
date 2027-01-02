@@ -840,7 +840,8 @@ export const UMKEHR_VERKAUF_NACHHOL_MS = 15_000;
  * Und nicht bei Netz- oder Buchungsfehlern, deren Verbleib unklar ist.
  */
 export function verkaufNachholbar(grund: string): boolean {
-  return grund === 'broker_schutz_storno_offen';
+  // `broker_nicht_erreichbar` (02.01.2027): Auch dort ging nichts raus.
+  return grund === 'broker_schutz_storno_offen' || grund === 'broker_nicht_erreichbar';
 }
 
 /**
