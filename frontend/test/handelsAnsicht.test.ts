@@ -55,6 +55,11 @@ describe('knopfZustand — was nichts bewirken kann, ist aus', () => {
 });
 
 describe('angeschlossen', () => {
+  it('Zahlen in der Schreibweise der Sprache — aber nie in Zeichen-Koordinaten (Komma trennt dort die Achsen)', () => {
+    expect(dashboard).toContain("const zahlOrt = (): string => (sprachWahl() === 'en' ? 'en-US' : 'de-DE');");
+    expect(dashboard).not.toMatch(/fest\([^)]*\b(?:tip|base|c|pa|pb)\.[xy]\b/);
+    expect(dashboard).not.toMatch(/\.value = (?:fest|fmtNum|money)\(/); // Eingabefelder brauchen den Punkt
+  });
   it('die Handelsanalyse lädt beim Öffnen den gewählten Zeitraum nach, statt nur das Geladene zu beschriften', () => {
     const klick = dashboard.slice(dashboard.indexOf("auf.addEventListener('click'"), dashboard.indexOf("$('anModal').classList.add('show');"));
     expect(klick).toContain('void waehleZeitraum(st.anZeitraum);');

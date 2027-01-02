@@ -951,6 +951,8 @@ export interface PortfolioStatsDoc {
    * Einstieg und Ausstieg. Fehlt bei Konten ohne gebuchte Broker-Fills.
    */
   reibung?: Record<string, ReibungJeKlasse>;
+  /** Über wie viele Buchungen die Kennzahlen laufen; `voll` heißt: Ältere fehlen. */
+  fenster?: { buchungen: number; voll: boolean };
   /**
    * Investitionsquote (Owner 20.08.: „Geld arbeiten lassen") — Anteile der
    * Equity in Prozent: investiert gesamt, davon Sockel und aktiver Teil,

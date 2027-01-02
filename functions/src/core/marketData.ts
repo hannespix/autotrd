@@ -34,7 +34,7 @@
  * Börsenuhr, Asset-Metadaten (`alpacaBroker.ts`).
  */
 
-import { kennzahlenAus, type Kennzahlen } from '../../../shared/src/index.js';
+import { kennzahlenAus, glatterSplit, splitFaktorGueltig, type Kennzahlen, type Split } from '../../../shared/src/index.js';
 
 export interface DailyBar {
   date: string; // YYYY-MM-DD in der Börsen-Zeitzone des Symbols
@@ -123,6 +123,19 @@ export const YAHOO_TIMEOUT_MS = 8_000;
  */
 function yahooAbruf(url: string): Promise<Response> {
   return fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (autotrd)' }, signal: AbortSignal.timeout(YAHOO_TIMEOUT_MS) });
+}
+
+/** Aktiensplits der letzten Tage laut Yahoo — zweite Quelle für `splitLauf`. */
+export async function yahooSplits(symbol: string): Promise<Split[]> {
+  const res = await yahooAbruf(`${YAHOO_BASE}/${encodeURIComponent(symbol)}?range=5d&interval=1d&events=split`);
+  if (!res.ok) throw new Error(`Yahoo Splits ${symbol}: HTTP ${res.status}`);
+  const r = ((await res.json()) as { chart?: { result?: Array<{ events?: { splits?: Record<string, { date?: number; numerator?: number; denominator?: number }> } }> } }).chart?.result?.[0];
+  return Object.values(r?.events?.splits ?? {}).flatMap((e) => {
+    const faktor = Number(e.numerator) / Number(e.denominator);
+    // Abspaltungen stehen dort auch als „Split" — `glatterSplit` sortiert sie aus.
+    if (!splitFaktorGueltig(faktor) || !glatterSplit(Number(e.numerator), Number(e.denominator)) || typeof e.date !== 'number') return [];
+    return [{ symbol, faktor, exTag: new Date(e.date * 1000).toISOString().slice(0, 10) }];
+  });
 }
 
 async function fetchYahoo(symbol: string, range: string): Promise<MarketSnapshot> {

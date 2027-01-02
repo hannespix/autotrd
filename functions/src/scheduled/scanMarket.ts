@@ -168,6 +168,7 @@ import {
   getSparkBatch,
   type SparkQuote,
 } from '../core/marketData.js';
+import { ohneSplitKurse } from '../core/splitKurse.js';
 
 /**
  * Der Handelstag in New Yorker Zeit, als `YYYY-MM-DD`.
@@ -4474,7 +4475,7 @@ export async function runScan(force = false): Promise<ScanResult> {
   try {
     await migrateTimeframeDaily(db);
     await migrateCorePctAll(db);
-    const res = await executeUserTrades(marketData, regime.state, scanId, quotenStand);
+    const res = await executeUserTrades(await ohneSplitKurse(marketData, now), regime.state, scanId, quotenStand);
     trades = res.executed;
     entryGate = res.gate;
     konten = res.konten;

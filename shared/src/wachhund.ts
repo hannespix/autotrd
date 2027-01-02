@@ -331,6 +331,7 @@ export interface LaufPlan {
 export const LAUF_PLAENE = [
   { name: 'umkehrAbend', text: 'Umkehr-Abendlauf (Plan)', stunde: 16, minute: 45, werktags: true },
   { name: 'umkehrMorgen', text: 'Umkehr-Morgenlauf (Käufe und Verkäufe)', stunde: 9, minute: 35, werktags: true },
+  { name: 'splitLauf', text: 'Prüfung auf Aktiensplits', stunde: 9, minute: 20, werktags: true },
   { name: 'umkehrNachholung', text: 'Nachholung der Umkehr-Verkäufe', stunde: 10, minute: 10, werktags: true },
   // Letzter der acht Versuche (10 0-14/2 UTC) — der erste erfolgreiche genügt.
   { name: 'umkehrKrypto', text: 'Umkehr-Kryptolauf', stunde: 14, minute: 10, werktags: false, utc: true, frueherMin: 14 * 60 },

@@ -465,6 +465,10 @@ export const adoptBroker = onCall(CALLABLE_OPTS, async (request): Promise<AdoptE
       openedAt: (short ? fruehesterVerkauf : fruehesterKauf).get(p.symbol) ?? now,
       ...(short ? { side: 'short' as const, lowWater: avg } : { highWater: avg }),
       broker: true,
+      // Split-Lauf: Diese Menge ist der Stand des Brokers von JETZT. Alte
+      // Split-Marken gehören zur alten Menge und fallen weg — ob am Ex-Tag
+      // noch umzustellen ist, entscheidet dann seine Stückzahl.
+      mengeStandAt: now,
       // Bereits liegender Schutz-Stop bleibt verknüpft (s. o.) — sonst wird
       // er zur Waise, die Stücke reserviert und Exits blockiert.
       ...(schutz ? { schutz } : {}),

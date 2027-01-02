@@ -340,14 +340,21 @@ const WS_PRESETS: Record<string, { label: string; hidden: string[] }> = {
   },
 };
 
+/** Zahlen in der Schreibweise der gewählten Sprache: 1.234,56 oder 1,234.56. */
+const zahlOrt = (): string => (sprachWahl() === 'en' ? 'en-US' : 'de-DE');
+/** Feste Nachkommastellen, in der Schreibweise der Sprache. */
+const fest = (n: number, stellen: number): string =>
+  n.toLocaleString(zahlOrt(), { minimumFractionDigits: stellen, maximumFractionDigits: stellen });
 const fmtNum = (n: number | null | undefined): string => {
   if (n === null || n === undefined || !Number.isFinite(n)) return '--';
   const a = Math.abs(n);
   const dp = a >= 1 ? 2 : a >= 0.01 ? 4 : 6;
-  return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: dp });
+  return n.toLocaleString(zahlOrt(), { minimumFractionDigits: 2, maximumFractionDigits: dp });
 };
+/** Stückzahl: ganze Aktien ohne, Krypto mit Nachkommastellen. */
+const fmtMenge = (n: number): string => Number(n).toLocaleString(zahlOrt(), { maximumFractionDigits: 8 });
 const fmtPct = (n: number | null | undefined): string =>
-  n === null || n === undefined ? '--' : `${n >= 0 ? '+' : ''}${n.toFixed(2)}%`;
+  n === null || n === undefined ? '--' : `${n >= 0 ? '+' : ''}${n.toLocaleString(zahlOrt(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
 const pnlClass = (n: number): string => (n >= 0 ? 'c-gn' : 'c-rd');
 
 interface DashState {
@@ -1054,7 +1061,7 @@ function layout(email: string): string {
              zählt Gesamt P&L erst AB dem Schnitt. Ohne diese Zeile liest
              sich die Zahl wie ein Lebenszeit-Gewinn. renderPortfolio füllt. -->
         <p class="hint" id="vPnlBasis" hidden style="margin:-4px 0 6px"></p>
-        <div class="row" style="gap:12px">
+        <div class="pf-zeile">
           <div><label class="lbl">${t('pf.realisiert')}</label><div id="vClosed" class="smv">--</div></div>
           <div><label class="lbl">${t('pf.offen')}</label><div id="vUnreal" class="smv">--</div></div>
           <div><label class="lbl">${t('pf.winRate')}</label><div id="vWR" class="smv">--%</div></div>
@@ -1743,10 +1750,10 @@ function renderBrokerStatus(r: BrokerStatusResult): string {
 
   const kante =
     r.kante.nettoPct !== null
-      ? `<p class="hint">${t('br.jeTrade')} <b>${r.kante.bruttoPct?.toFixed(3)} %</b> ${t('br.brutto')}
-         <b>${r.kante.kostenPct?.toFixed(3)} %</b> ${t('br.kosten')}
-         <b class="${r.kante.nettoPct >= 0 ? 'up' : 'dn'}">${r.kante.nettoPct.toFixed(3)} %</b> ${t('br.netto')}
-         ${t('br.deckung')} <b>${r.kante.deckung?.toFixed(2)}×</b>${
+      ? `<p class="hint">${t('br.jeTrade')} <b>${fest(r.kante.bruttoPct ?? 0, 3)} %</b> ${t('br.brutto')}
+         <b>${fest(r.kante.kostenPct ?? 0, 3)} %</b> ${t('br.kosten')}
+         <b class="${r.kante.nettoPct >= 0 ? 'up' : 'dn'}">${fest(r.kante.nettoPct, 3)} %</b> ${t('br.netto')}
+         ${t('br.deckung')} <b>${fest(r.kante.deckung ?? 0, 2)}×</b>${
            (r.kante.deckung ?? 0) < 1
              ? t('br.defizitaer')
              : '.'
@@ -1772,9 +1779,9 @@ function renderBrokerStatus(r: BrokerStatusResult): string {
       k
         ? `<table class="tbl st-num" style="width:100%;margin-top:6px"><tbody>
              <tr><td>${t('br.kontostatus')}</td><td class="num">${e(k.status)}</td></tr>
-             <tr><td>${t('br.barbestand')}</td><td class="num">${k.cash.toFixed(2)} ${e(k.currency)}</td></tr>
-             <tr><td>${t('br.depotwert')}</td><td class="num">${k.equity.toFixed(2)} ${e(k.currency)}</td></tr>
-             <tr><td>${t('br.kaufkraft')}</td><td class="num">${k.buyingPower.toFixed(2)} ${e(k.currency)}</td></tr>
+             <tr><td>${t('br.barbestand')}</td><td class="num">${fest(k.cash, 2)} ${e(k.currency)}</td></tr>
+             <tr><td>${t('br.depotwert')}</td><td class="num">${fest(k.equity, 2)} ${e(k.currency)}</td></tr>
+             <tr><td>${t('br.kaufkraft')}</td><td class="num">${fest(k.buyingPower, 2)} ${e(k.currency)}</td></tr>
            </tbody></table>`
         : ''
     }
@@ -2001,9 +2008,9 @@ function paintChips(): void {
 }
 
 function renderIndicatorCards(row: IndicatorRow | null): void {
-  $('vRSI').textContent = row?.rsi != null ? row.rsi.toFixed(1) : '--';
-  $('vMacd').textContent = row?.macd ? row.macd.line.toFixed(2) : '--';
-  $('vBB').textContent = row?.bollinger ? row.bollinger.pctB.toFixed(0) : '--';
+  $('vRSI').textContent = row?.rsi != null ? fest(row.rsi, 1) : '--';
+  $('vMacd').textContent = row?.macd ? fest(row.macd.line, 2) : '--';
+  $('vBB').textContent = row?.bollinger ? fest(row.bollinger.pctB, 0) : '--';
 }
 
 function renderChart(): void {
@@ -2383,11 +2390,11 @@ function intradayLabel(sek: number): string {
 /** Gemeinsames HUD-Format ALLER Fenster: Symbol · Zeit · O H L C (±%) · Vol. */
 function hudHtml(sym: string, bar: HudBar): string {
   const up = bar.close >= bar.open;
-  const pct = bar.open > 0 ? ((bar.close / bar.open - 1) * 100).toFixed(2) : '0.00';
+  const pct = bar.open > 0 ? fest((bar.close / bar.open - 1) * 100, 2) : fest(0, 2);
   const vol =
     bar.volume === null || bar.volume === 0
       ? ''
-      : ` · Vol ${bar.volume >= 1e6 ? `${(bar.volume / 1e6).toFixed(1)}M` : Math.round(bar.volume).toLocaleString('de-DE')}`;
+      : ` · Vol ${bar.volume >= 1e6 ? `${fest(bar.volume / 1e6, 1)}M` : fest(Math.round(bar.volume), 0)}`;
   return `<span class="hud-fold">▾</span> <b>${symbolEtikett(sym, false)}</b> <span class="c-t3">${bar.time}</span>
     <span class="${up ? 'c-gn' : 'c-rd'}">O ${fmtNum(bar.open)} H ${fmtNum(bar.high)} L ${fmtNum(bar.low)} C ${fmtNum(bar.close)} (${up ? '+' : ''}${pct} %)</span>${vol}`;
 }
@@ -2700,7 +2707,7 @@ function renderZeichnungen(): void {
       if (y === null) continue;
       teile.push(
         `<line x1="0" y1="${clip(y)}" x2="${box.width}" y2="${clip(y)}" stroke="${ZEICHNEN_FARBE}" stroke-width="1.2" stroke-dasharray="6 4"/>`,
-        `<text x="6" y="${clip(y - 4)}" fill="${ZEICHNEN_FARBE}" font-size="10" font-family="var(--f-num)">${z.preis.toFixed(2)}</text>`,
+        `<text x="6" y="${clip(y - 4)}" fill="${ZEICHNEN_FARBE}" font-size="10" font-family="var(--f-num)">${fest(z.preis, 2)}</text>`,
       );
       continue;
     }
@@ -2799,7 +2806,7 @@ function drawPredictionArrow(): void {
   // Label-Pille an der Spitze: markiert den Pfeil klar als MANUELLE
   // User-Prognose (Wunsch 25.07.), Details in Zeile 2 + Erklärung in Legende
   const title = t('px.meinePrognose');
-  const label = `${pred.targetPrice.toFixed(2)} · ${pred.targetDate.slice(5)}`;
+  const label = `${fest(pred.targetPrice, 2)} · ${pred.targetDate.slice(5)}`;
   const pillW = Math.max(title.length, label.length) * 6.6 + 18;
   const pillX = Math.max(4, Math.min(box.width - pillW - 4, tip.x - pillW / 2));
   const pillY = up ? Math.max(4, tip.y - 48) : Math.min(box.height - 38, tip.y + 12);
@@ -2964,7 +2971,7 @@ function renderBreaker(b: { am: string; grund: string; verlustPct: number | null
   }
   el.innerHTML =
     `<b style="color:var(--rd)">${t('bk.ausgeloest')}</b> ${t('bk.am')} ${escText(b.am.slice(0, 16).replace('T', ' '))} ${t('ab.uhr')}`
-    + (b.verlustPct === null ? '' : ` (${b.verlustPct.toFixed(2).replace('.', ',')} % ${t('bk.tagesverlustKlammer')})`)
+    + (b.verlustPct === null ? '' : ` (${fest(b.verlustPct, 2)} % ${t('bk.tagesverlustKlammer')})`)
     + `.<br />${escText(b.grund)}`;
 }
 
@@ -3197,7 +3204,7 @@ function klassenGewichteAusForm(): Record<string, number> {
 
 /** Ein Regler-Wert als Text — „aus" ist eine andere Aussage als „0,00". */
 function gewichtText(w: number): string {
-  return w === 0 ? t('kr.aus') : `× ${w.toFixed(2).replace('.', ',')}`;
+  return w === 0 ? t('kr.aus') : `× ${fest(w, 2)}`;
 }
 
 /** Schieberegler je Anlageklasse zeichnen (MG2). */
@@ -3277,7 +3284,7 @@ function renderKlassenRat(): void {
     + '</p>'
     + rat.raete
         .map((r) => {
-          const kante = r.kantePct === null ? '—' : `${r.kantePct.toFixed(3)} %`.replace('.', ',');
+          const kante = r.kantePct === null ? '—' : `${fest(r.kantePct, 3)} %`;
           const pfeil =
             Math.abs(r.vorschlag - r.gewicht) > 1e-9
               ? ` · ${gewichtText(r.gewicht)} → <b>${gewichtText(r.vorschlag)}</b>`
@@ -4128,7 +4135,7 @@ function markenLinien(daily: ChartBar[]): PriceLineSpec[] {
       color: MARKEN_FARBE,
       style: 1,
       width: 1,
-      title: markenTitel(atr !== null ? `Pivot · ATR ${atr.toFixed(1)} %` : 'Pivot'),
+      title: markenTitel(atr !== null ? `Pivot · ATR ${fest(atr, 1)} %` : 'Pivot'),
     },
     // R1/S1 bewusst ohne Text (Owner-Regel: Linien-Titel sparsam) — das
     // Achsen-Label trägt den Kurs, die Nähe zur Pivot-Linie den Kontext.
@@ -4221,7 +4228,7 @@ function applyPosition(): void {
   const live = posKurs(p);
   const { pnl, pct } = positionPnl(p, live);
   const teile = [
-    `<b class="${short ? 'c-rd' : 'c-gn'}">${short ? 'SHORT' : 'LONG'} ${p.qty}</b>`,
+    `<b class="${short ? 'c-rd' : 'c-gn'}">${short ? 'SHORT' : 'LONG'} ${fmtMenge(p.qty)}</b>`,
     `<b class="${pnlClass(pnl)}">${fmtPct(pct)} · ${money(pnl)}</b>`,
   ];
   if (st.posOpen) {
@@ -4297,7 +4304,7 @@ function showNewsTooltip(
   const tone = day.sentiment > 0.12 ? 'c-gn' : day.sentiment < -0.12 ? 'c-rd' : 'c-t3';
   tip.innerHTML = `
     <div class="evtip-hd"><span class="mono"></span>
-      <span class="${tone}">${day.sentiment >= 0 ? '+' : ''}${day.sentiment.toFixed(2)}</span>
+      <span class="${tone}">${day.sentiment >= 0 ? '+' : ''}${fest(day.sentiment, 2)}</span>
       <span class="evtip-n">${day.items.length} ${t('nt.news')}</span></div>
     ${day.veto ? `<div class="evtip-row" style="color:var(--yl,#d9a441)">⏸ ${t('nt.vetoAktiv')}</div>` : ''}
     <div class="evtip-list"></div>`;
@@ -4424,16 +4431,16 @@ function versteckeSymbolTip(): void {
 }
 
 /**
- * Volumen kompakt (Task 19): 18.9K · 16.5M · 1.2B · 3.4T — Punkt wie `fmtNum`, weil
- * die Kärtchen und das Sheet durchgehend en-US-Zahlen zeigen (CLAUDE.md §8
- * Naht: nie Punkt und Komma in derselben Fläche).
+ * Volumen kompakt (Task 19): 18,9K · 16,5M · 1,2B · 3,4T — Schreibweise der
+ * Sprache wie `fmtNum` (CLAUDE.md §8 Naht: nie Punkt und Komma in derselben
+ * Fläche).
  */
 function volKompakt(v: number | null | undefined): string {
   if (v === null || v === undefined || !Number.isFinite(v) || v <= 0) return '—';
-  if (v >= 1e12) return `${(v / 1e12).toFixed(1)}T`; // Marktkap. der Großen (Apple: $3.4T, nicht „$3412.0B")
-  if (v >= 1e9) return `${(v / 1e9).toFixed(1)}B`;
-  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
-  if (v >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
+  if (v >= 1e12) return `${fest(v / 1e12, 1)}T`; // Marktkap. der Großen (Apple: $3.4T, nicht „$3412.0B")
+  if (v >= 1e9) return `${fest(v / 1e9, 1)}B`;
+  if (v >= 1e6) return `${fest(v / 1e6, 1)}M`;
+  if (v >= 1e3) return `${fest(v / 1e3, 1)}K`;
   return String(Math.round(v));
 }
 
@@ -4646,7 +4653,7 @@ function applyForecast(): void {
     const dirI = ifc.predictedPct >= 0 ? '↑' : '↓';
     const calI = ifc.calib ? `, ${t('af.bandKalibriert')} (n=${ifc.calib.n})` : ', Band = ±1σ';
     info.textContent =
-      `${t('af.kurzfrist')} ${dirI} ${ifc.predictedPct >= 0 ? '+' : ''}${ifc.predictedPct.toFixed(2)} % ` +
+      `${t('af.kurzfrist')} ${dirI} ${ifc.predictedPct >= 0 ? '+' : ''}${fest(ifc.predictedPct, 2)} % ` +
       `${t('af.naechsteStunde')} (Lookback ${ifc.lookback} Bars${calI})`;
     return;
   }
@@ -4682,10 +4689,10 @@ function applyForecast(): void {
   );
   const dir = fc.predictedPct >= 0 ? '↑' : '↓';
   const cal = fc.calib
-    ? `${t('af.bandKalibriert')} (n=${fc.calib.n}, MAE ${fc.calib.maePct.toFixed(2)} %)`
+    ? `${t('af.bandKalibriert')} (n=${fc.calib.n}, MAE ${fest(fc.calib.maePct, 2)} %)`
     : t('af.bandSigma');
   info.textContent =
-    `${t('chart.lblPrognose')} ${dir} ${fc.predictedPct >= 0 ? '+' : ''}${fc.predictedPct.toFixed(2)} % ` +
+    `${t('chart.lblPrognose')} ${dir} ${fc.predictedPct >= 0 ? '+' : ''}${fest(fc.predictedPct, 2)} % ` +
     `${t('af.ueber')} ${zukunft.length} ${t('af.handelstage')} (Lookback ${fc.lookback}, ${cal})`;
 }
 
@@ -4721,8 +4728,8 @@ function renderFcLabStats(hostId: string, stats: ForecastStatsDoc | null): void 
         return (
           `<div class="fl-row${isBest ? ' fl-best' : ''}"${isBest ? ` title="${t('fl.besterLookback')}"` : ''}>` +
           `<span>${r.lb}</span><span>${r.n}</span>` +
-          `<span class="${r.hit >= 50 ? 'c-gn' : 'c-rd'}">${r.hit.toFixed(0)} %</span>` +
-          `<span>${r.mae.toFixed(2)} %</span></div>`
+          `<span class="${r.hit >= 50 ? 'c-gn' : 'c-rd'}">${fest(r.hit, 0)} %</span>` +
+          `<span>${fest(r.mae, 2)} %</span></div>`
         );
       })
       .join('');
@@ -4744,9 +4751,9 @@ function renderFcLabRows(rows: EvaluatedForecastRow[]): void {
         return (
           '<div class="fl-row">' +
           `<span>${String(r.baseDate).slice(0, 10)}</span><span>${Number(r.lookback)}</span>` +
-          `<span>${r.predictedPct >= 0 ? '+' : ''}${Number(r.predictedPct).toFixed(2)} %</span>` +
+          `<span>${r.predictedPct >= 0 ? '+' : ''}${fest(Number(r.predictedPct), 2)} %</span>` +
           `<span class="${hit ? 'c-gn' : 'c-rd'}">${hit ? '✓ getroffen' : '✗ daneben'}</span>` +
-          `<span>${Number(r.maePct ?? 0).toFixed(2)} %</span></div>`
+          `<span>${fest(Number(r.maePct ?? 0), 2)} %</span></div>`
         );
       })
       .join('');
@@ -4988,9 +4995,9 @@ function wireWatchlist(): void {
     const r = rows.get(sym);
     if (!r) return;
     const tds = r.tr.querySelectorAll('td');
-    tds[1]!.textContent = r.ind?.rsi != null ? r.ind.rsi.toFixed(1) : '--';
-    tds[2]!.textContent = r.ind?.macd ? r.ind.macd.line.toFixed(2) : '--';
-    tds[3]!.textContent = r.ind?.bollinger ? r.ind.bollinger.pctB.toFixed(0) : '--';
+    tds[1]!.textContent = r.ind?.rsi != null ? fest(r.ind.rsi, 1) : '--';
+    tds[2]!.textContent = r.ind?.macd ? fest(r.ind.macd.line, 2) : '--';
+    tds[3]!.textContent = r.ind?.bollinger ? fest(r.ind.bollinger.pctB, 0) : '--';
     if (r.sig) {
       tds[4]!.textContent = `${r.sig.buyVotes}▲ ${r.sig.sellVotes}▼ / ${r.sig.requiredConfluence}`;
       const dir = r.sig.direction;
@@ -6088,14 +6095,14 @@ function updateOrderPreview(): void {
   const wirkMenge = schliesst ? offen.qty : qty;
   const exposure = wirkMenge * q.price;
   const cash = st.wallet?.paperBalance ?? null;
-  const pct = cash && cash > 0 ? ` (${((exposure / cash) * 100).toFixed(1)} % ${t('op.vomCash')})` : '';
+  const pct = cash && cash > 0 ? ` (${fest((exposure / cash) * 100, 1)} % ${t('op.vomCash')})` : '';
   const sl = st.strategy.engine.stopLossPct;
   const slLevel = st.orderSide === 'buy' ? q.price * (1 - sl / 100) : q.price * (1 + sl / 100);
   risk.textContent = schliesst
     ? `${t('op.schliesstGanze')}: ${wirkMenge} × ${fmtNum(q.price)} = ` +
-      `$${exposure.toLocaleString('en-US', { maximumFractionDigits: 2 })}${pct} · ` +
+      `${geldText(exposure)}${pct} · ` +
       t('op.mengeGiltNicht')
-    : `${qty} × ${fmtNum(q.price)} = $${exposure.toLocaleString('en-US', { maximumFractionDigits: 2 })}` +
+    : `${qty} × ${fmtNum(q.price)} = ${geldText(exposure)}` +
       `${pct} · ${t('op.stopLevel')} ~${fmtNum(slLevel)} (${sl} %)`;
   const secs = Math.max(0, Math.round((Date.now() - Date.parse(q.updatedAt)) / 1000));
   age.textContent = `${t('op.kurs')} ${secs < 90 ? `${secs} s` : `${Math.round(secs / 60)} min`} ${t('op.altScan')}`;
@@ -6993,7 +7000,7 @@ function renderEngineWhy(): void {
     ampel.append(whyChip(`⚠ ${h.abgleich.text ?? t('ew.waechterAlarm')}`, 'var(--yl,#d9a441)'));
   }
   const r = REGIME_TEXT[h.regime?.state ?? ''] ?? { t: t('ew.unbekannt'), c: 'var(--t3)' };
-  const vix = typeof h.regime?.vix === 'number' ? ` · VIX ${h.regime.vix.toFixed(1)}` : '';
+  const vix = typeof h.regime?.vix === 'number' ? ` · VIX ${fest(h.regime.vix, 1)}` : '';
   const vol = typeof h.regime?.realizedVolPct === 'number' ? ` · Vol ${h.regime.realizedVolPct}%` : '';
   const regimeChip = whyChip(`${r.t}${vix}${vol}`, r.c);
   // Hebel 2, Messung: die Kante je Regime als Tooltip am Ampel-Chip.
@@ -7129,7 +7136,7 @@ function renderEngineWhy(): void {
   if (typeof h.ki?.gewicht === 'number' && h.ki.gewicht !== 1) {
     const gewicht = h.ki.gewicht;
     const chip = whyChip(
-      `${t('ew.kiGewicht')} ×${gewicht.toFixed(2)}`,
+      `${t('ew.kiGewicht')} ×${fest(gewicht, 2)}`,
       gewicht > 1 ? 'var(--gn)' : 'var(--yl,#d9a441)',
     );
     const faelle = h.kiBewertung?.faelleWirksam;
@@ -7173,9 +7180,9 @@ function renderEngineWhy(): void {
       } | null,
     ): string => {
       if (!v || v.kantePct === null) return t('ew.keineDaten');
-      const netto = `${v.kantePct.toFixed(3)} % ${t('ew.jeSignal')} (${v.n})`;
+      const netto = `${fest(v.kantePct, 3)} % ${t('ew.jeSignal')} (${v.n})`;
       const roh =
-        v.rohPct === null || v.rohPct === undefined ? netto : `${netto}, ${t('ew.roh')} ${v.rohPct.toFixed(3)} %`;
+        v.rohPct === null || v.rohPct === undefined ? netto : `${netto}, ${t('ew.roh')} ${fest(v.rohPct, 3)} %`;
       /* Der Horizont gehört an die Kante wie die Einheit an eine Zahl
        * (17.08.): Bis zu diesem Tag stand hier eine Kante von −0,49 % ohne
        * den Hinweis, dass sie über FÜNF MINUTEN gemessen war, während Krypto
@@ -7187,7 +7194,7 @@ function renderEngineWhy(): void {
           ? `${(v.alterMin / 1_440).toFixed(1)} ${t('ew.tage')}`
           : v.alterMin >= 60
             ? `${(v.alterMin / 60).toFixed(1)} h`
-            : `${v.alterMin.toFixed(0)} min`;
+            : `${fest(v.alterMin, 0)} min`;
       return `${roh} — ${t('ew.fenster')} ${fenster}`;
     };
     chip.title =
@@ -7538,9 +7545,9 @@ function admZeile(row: AdminUserRow, inOffen: boolean): HTMLElement {
     perf.className = 'adm-pnl mono';
     if (row.pnl !== null) {
       const s = row.pnl >= 0 ? '+' : '';
-      perf.textContent = `${s}${row.pnl.toFixed(0)} $`;
+      perf.textContent = `${s}${fest(row.pnl, 0)} $`;
       perf.style.color = row.pnl > 0 ? 'var(--gn)' : row.pnl < 0 ? 'var(--rd)' : 'var(--t3)';
-      if (row.equity !== null) perf.title = `${t('adm.equity')}: ${row.equity.toFixed(2)} $`;
+      if (row.equity !== null) perf.title = `${t('adm.equity')}: ${fest(row.equity, 2)} $`;
     } else {
       perf.textContent = '—';
       perf.style.color = 'var(--t3)';
@@ -7629,7 +7636,7 @@ function admFuelleVerw(verw: HTMLElement, row: AdminUserRow, fadenBlock: HTMLEle
   };
   zeile(row.uid);
   if (row.risiko) zeile(`${t('adm.risikoOk')} ${row.risiko.at.slice(0, 10)} · ${row.risiko.version}`);
-  if (row.equity !== null) zeile(`${t('adm.equity')}: ${row.equity.toFixed(2)} $`);
+  if (row.equity !== null) zeile(`${t('adm.equity')}: ${fest(row.equity, 2)} $`);
   zeile(reifeFazit(row.reife));
   if (row.abgleich?.sperre) {
     zeile(
@@ -8397,7 +8404,7 @@ function profilRaster(pr: MarketDocData['profil']): string {
   // Marktkap in der Notierungswährung aus profile2 — `$` nur, wenn es USD ist (Red-Team H2).
   const marktkap = (mio: number): string => (!pr.waehrung || pr.waehrung === 'USD' ? `$${volKompakt(mio * 1e6)}` : `${volKompakt(mio * 1e6)} ${escText(pr.waehrung)}`);
   const text = (v: unknown): string => (typeof v === 'string' && v ? escText(v) : '—');
-  const zahl = (v: unknown, nk = 2): string => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(nk) : '—');
+  const zahl = (v: unknown, nk = 2): string => (typeof v === 'number' && Number.isFinite(v) ? fest(v, nk) : '—');
   const kopf = [pr.branche, pr.land, pr.ipo ? `${t('dt.ipo')} ${pr.ipo}` : null]
     .filter((x): x is string => typeof x === 'string' && x.length > 0)
     .map((x) => escText(x));
@@ -8410,7 +8417,7 @@ function profilRaster(pr: MarketDocData['profil']): string {
       <div><dt>${t('dt.beta')}</dt><dd>${zahl(pr.beta)}</dd></div>
       <div><dt>${t('dt.kgv')}</dt><dd>${zahl(pr.kgvTtm)}</dd></div>
       <div><dt>${t('dt.eps')}</dt><dd>${zahl(pr.epsTtm)}</dd></div>
-      <div><dt>${t('dt.dividende')}</dt><dd>${typeof pr.dividendenrenditePct === 'number' && pr.dividendenrenditePct > 0 ? `${pr.dividendenrenditePct.toFixed(2)} %` : '—'}</dd></div>
+      <div><dt>${t('dt.dividende')}</dt><dd>${typeof pr.dividendenrenditePct === 'number' && pr.dividendenrenditePct > 0 ? `${fest(pr.dividendenrenditePct, 2)} %` : '—'}</dd></div>
       <div><dt>${t('dt.gewinntermin')}</dt><dd>${text(pr.gewinntermin)}</dd></div>
     </dl>`;
 }
@@ -8613,7 +8620,7 @@ function zeigeStopDialog(): void {
       return `<label class="hint" style="display:flex;align-items:center;gap:8px;padding:4px 0">
         <input type="checkbox" data-stopsym="${escText(p.symbol)}" checked />
         <b style="min-width:64px" data-sym="${escText(p.symbol)}">${escText(p.symbol)}</b>
-        <span style="flex:1">${short ? 'Short ' : ''}${p.qty} × ${money(p.avgEntry)}</span>
+        <span style="flex:1">${short ? 'Short ' : ''}${fmtMenge(p.qty)} × ${money(p.avgEntry)}</span>
         <span class="mono" style="color:${farbe}">${
           pnl === null ? '—' : `${pnl >= 0 ? '+' : ''}${money(pnl)}`
         }</span>
@@ -8662,10 +8669,13 @@ async function schliessePositionen(symbole: string[]): Promise<void> {
 /* ── Portfolio (Wallet, Positionen, Trades) ─────────────────────────── */
 
 const money = (n: number | null | undefined): string =>
-  // Vorzeichen VOR das Währungszeichen: „-$43.00", nicht „$-43.00".
-  n === null || n === undefined
-    ? '--'
-    : (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  n === null || n === undefined ? '--' : geldText(n, 2);
+
+/** Betrag mit Dollarzeichen an der landesüblichen Stelle: -43,00 $ bzw. -$43.00. */
+function geldText(n: number, minStellen = 0): string {
+  const zahl = Math.abs(n).toLocaleString(zahlOrt(), { minimumFractionDigits: minStellen, maximumFractionDigits: 2 });
+  return (n < 0 ? '-' : '') + (sprachWahl() === 'en' ? '$' + zahl : zahl + ' $');
+}
 
 /** Quote-Listener für Positions-Symbole nachführen (auf-/abbauen). */
 function syncPositionQuotes(): void {
@@ -8713,7 +8723,7 @@ function exitOutlook(p: Position, live: number | undefined): string {
   const short = p.side === 'short';
   const parts: string[] = [];
   const candidates: Array<{ label: string; dist: number }> = [];
-  const fmt = (v: number): string => `${v.toFixed(1)} %`;
+  const fmt = (v: number): string => `${fest(v, 1)} %`;
 
   if (lv.stop !== null) {
     const dist = levelDistPct(lv.stop, live, 'stop', short);
@@ -8754,7 +8764,7 @@ function exitOutlook(p: Position, live: number | undefined): string {
   const maxDays = risk.maxHoldDays ?? 0;
   if (maxDays > 0 && Number.isFinite(Date.parse(p.openedAt))) {
     const left = maxDays - (Date.now() - Date.parse(p.openedAt)) / 86_400_000;
-    parts.push(left <= 0 ? `<b>${t('eo.zeitgrenze')}</b>` : `${t('eo.zeitNoch')} <b>${left.toFixed(1)} ${t('eo.tg')}</b>`);
+    parts.push(left <= 0 ? `<b>${t('eo.zeitgrenze')}</b>` : `${t('eo.zeitNoch')} <b>${fest(left, 1)} ${t('eo.tg')}</b>`);
     if (left <= 0) candidates.push({ label: t('eo.zeitgrenzeKurz'), dist: -1 });
   }
 
@@ -8864,9 +8874,12 @@ function renderPortfolio(): void {
     ohneKurs > 0
       ? `${t('pf.ohneKursA')} ${ohneKurs} ${t('pf.ohneKursB')} ${st.positions.length} ${t('pf.ohneKursC')}`
       : '';
-  // Fallzahl dazu: Die Quote gilt für die GELADENEN Abschlüsse, der
-  // Profit-Faktor darunter für mehr — ohne Zahl sah das wie ein Widerspruch aus.
-  $('vWR').textContent = winRate === null ? '--%' : `${winRate}% (${closers.length})`;
+  // Dieselbe Grundlage wie der Profit-Faktor darunter (Tageslauf), sonst sah
+  // das wie ein Widerspruch aus. Nur ohne ihn zählen die geladenen Abschlüsse.
+  const tagesQuote = st.pfStats && st.pfStats.trades > closers.length ? st.pfStats : null;
+  $('vWR').textContent = tagesQuote && tagesQuote.winRatePct !== null
+    ? `${Math.round(tagesQuote.winRatePct)}% (${tagesQuote.trades})`
+    : winRate === null ? '--%' : `${winRate}% (${closers.length})`;
   $('vWR').title = t('pf.winRateFallzahl');
 
   // Positionen-Tabelle
@@ -8889,7 +8902,7 @@ function renderPortfolio(): void {
     const tr = document.createElement('tr');
     tr.dataset.sym = p.symbol; // Anker für den Symbol-Steckbrief (18:1x)
     // data-th wie in der Signal-Tabelle: Labels fürs mobile Karten-Layout.
-    tr.innerHTML = `<td style="color:var(--t1);font-weight:700"></td><td data-th="Qty">${p.qty}</td>
+    tr.innerHTML = `<td style="color:var(--t1);font-weight:700"></td><td data-th="Qty">${fmtMenge(p.qty)}</td>
       <td data-th="${t('tab.eintritt')}">${fmtNum(p.avgEntry)}</td><td data-th="${t('tab.aktuell')}">${live !== undefined ? fmtNum(live) : '--'}</td>
       <td data-th="P&amp;L" class="${pnl !== null ? pnlClass(pnl) : ''}">${pnl !== null ? money(pnl) : '--'}</td>
       <td data-th="%" class="${pct !== null ? pnlClass(pct) : ''}">${pct !== null ? fmtPct(pct) : '--'}</td>
@@ -9157,7 +9170,7 @@ function renderJournal(): void {
     tr.innerHTML = `<td>${time}</td><td style="color:var(--t1)"></td>
       <td class="${t.pnl !== undefined ? pnlClass(t.pnl) : ''}">${t.pnl !== undefined ? money(t.pnl) : '—'}</td>
       <td><span class="stag ${ri.klasse}" title="${escText(ri.titel)}" aria-label="${escText(ri.titel)}">${ri.pfeil} ${escText(ri.text)}</span></td>
-      <td>${t.qty}</td><td>${fmtNum(t.price)}</td>`;
+      <td>${fmtMenge(t.qty)}</td><td>${fmtNum(t.price)}</td>`;
     // P&L steht an dritter Stelle (02.01.2027): Ganz rechts war es in der
     // schmalen Seitenspalte abgeschnitten — auf Handy UND Desktop.
     const symZelle = tr.querySelectorAll('td')[1]!;
@@ -9265,7 +9278,7 @@ const deGeld = (n: number): string => `${n > 0 ? '+' : n < 0 ? '−' : ''}${deZa
 function gruendeHtml(r: TradeGruende, row: TradeRow | null, frage: string, wannErsatz = ''): string {
   const ICON: Record<string, string> = { pro: '✓', contra: '✗', info: '•', luecke: '?' };
   const wann = row
-    ? ` · ${tradeZeit(row.executedAt)} · ${row.qty.toLocaleString('de-DE', { maximumFractionDigits: 6 })} × ${deZahl(row.price, 4)}`
+    ? ` · ${tradeZeit(row.executedAt)} · ${fmtMenge(row.qty)} × ${deZahl(row.price, 4)}`
     : wannErsatz;
   return `<section class="td-sek" data-teil="${r.art}">
     <div class="wl-sec">${escText(frage)}</div>
@@ -9845,14 +9858,17 @@ function renderPfStats(): void {
   const days = s.equityDays;
   // Ehrlichkeit vor Optik: mit wenigen Snapshot-Tagen sind Sharpe & Co. noch
   // Rauschen — der Hinweis bleibt sichtbar, bis eine Woche Kurve da ist.
-  hint.hidden = days >= 7;
+  // Danach bleibt er nur, wenn die Kennzahlen nicht alle Buchungen abdecken.
+  const fensterSatz = s.fenster?.voll === true ? t('pf.fensterVoll').replace('{0}', String(s.fenster.buchungen)) : '';
+  hint.hidden = days >= 7 && fensterSatz === '';
   if (!hint.hidden) {
-    hint.textContent =
-      `${t('ps.erst')} ${days} ${days === 1 ? t('ps.snapshotTag') : t('ps.snapshotTage')} ${t('ps.aussagekraeftiger')}`
-      + (wahl.erklaerung ? ` ${wahl.erklaerung}` : '');
+    hint.textContent = days >= 7
+      ? fensterSatz
+      : `${t('ps.erst')} ${days} ${days === 1 ? t('ps.snapshotTag') : t('ps.snapshotTage')} ${t('ps.aussagekraeftiger')}`
+        + (wahl.erklaerung ? ` ${wahl.erklaerung}` : '');
   }
   const num = (v: number | null | undefined, digits = 2, suffix = ''): string =>
-    v === null || v === undefined ? '--' : `${v.toFixed(digits)}${suffix}`;
+    v === null || v === undefined ? '--' : `${fest(v, digits)}${suffix}`;
   $('pfS30').textContent = num(s.sharpe30);
   $('pfS90').textContent = num(s.sharpe90);
   const dd = $('pfDD');
@@ -9928,7 +9944,7 @@ function renderPfKurven(
   const bis = serie[serie.length - 1]!.date;
   meta.textContent =
     `${von} → ${bis} · Start ${money(eq[0]!)} · Ende ${money(eq[eq.length - 1]!)} ` +
-    `· Hoch ${money(max)} · Tief ${money(min)} · tiefster Drawdown ${tiefster.toFixed(2)} %` +
+    `· Hoch ${money(max)} · Tief ${money(min)} · tiefster Drawdown ${fest(tiefster, 2)} %` +
     // Eine realisierte Kurve MUSS sich als solche zu erkennen geben: Sie steht
     // still, während eine offene Position läuft — als Depotwert gelesen führt
     // sie in die Irre.
@@ -10757,7 +10773,7 @@ function renderExits(s: PortfolioStatsDoc): void {
       // beschränken, statt sie ungeprüft in HTML zu setzen.
       const name = EXIT_LABEL[key] ?? key.replace(/[^\w-]/g, '');
       return (
-        `<div class="fl-row"><span>${name}</span>` +
+        `<div class="fl-row ex-row"><span title="${name}">${name}</span>` +
         `<span class="mono">${b.n}× · ${anteil} %</span>` +
         `<span class="mono ${pnlClass(b.pnl)}">${money(b.pnl)}</span></div>`
       );
@@ -10781,15 +10797,15 @@ function renderCosts(s: PortfolioStatsDoc): void {
     return;
   }
   grid.hidden = false;
-  const pct = (v: number | null): string => (v === null ? '--' : `${v.toFixed(2)} %`);
+  const pct = (v: number | null): string => (v === null ? '--' : `${fest(v, 2)} %`);
   $('pfFees').textContent = money(c.fees);
-  $('pfFeeShare').textContent = c.feeSharePct === null ? '--' : `${c.feeSharePct.toFixed(0)} %`;
+  $('pfFeeShare').textContent = c.feeSharePct === null ? '--' : `${fest(c.feeSharePct, 0)} %`;
   $('pfGrossWin').textContent = pct(c.avgWinGrossPct);
   $('pfGrossLoss').textContent = pct(c.avgLossGrossPct);
   $('pfRt').textContent = pct(c.roundTripPct);
 
   const edge = $('pfEdge');
-  edge.textContent = c.edgeOverCost === null ? '--' : `${c.edgeOverCost.toFixed(2)}×`;
+  edge.textContent = c.edgeOverCost === null ? '--' : `${fest(c.edgeOverCost, 2)}×`;
   // Ampel bewusst streng: Bei Faktor 2 gehen immer noch 50 % jeder
   // Gewinnbewegung an Gebühren und Slippage.
   edge.className = `smv mono ${
@@ -10799,8 +10815,8 @@ function renderCosts(s: PortfolioStatsDoc): void {
     c.edgeOverCost === null
       ? ''
       : c.edgeOverCost < 2
-        ? `${t('pc.zuWenigLuftA')} ${c.edgeOverCost.toFixed(1)}${t('pc.zuWenigLuftB')}`
-        : `${t('pc.genugLuftA')} ${c.edgeOverCost.toFixed(1)}${t('pc.genugLuftB')}`;
+        ? `${t('pc.zuWenigLuftA')} ${fest(c.edgeOverCost, 1)}${t('pc.zuWenigLuftB')}`
+        : `${t('pc.genugLuftA')} ${fest(c.edgeOverCost, 1)}${t('pc.genugLuftB')}`;
 }
 
 /**
@@ -10819,7 +10835,7 @@ function renderReibung(s: PortfolioStatsDoc): void {
     box.innerHTML = '';
     return;
   }
-  const bp = (v: number): string => `${v.toFixed(1)} bp`;
+  const bp = (v: number): string => `${fest(v, 1)} bp`;
   box.innerHTML = klassen
     .map((k) => {
       const z = r![k]!;
@@ -10836,7 +10852,8 @@ function renderReibung(s: PortfolioStatsDoc): void {
       return (
         `<div class="fl-row"><span>${k.replace(/[^\w-]/g, '')}</span>` +
         `<span class="mono ${einTon}">${t('pf.reibungEinstieg')} ${z.einstieg.n}× · ${bp(z.einstieg.avgBp)}</span>` +
-        `<span class="mono">${t('pf.reibungAusstieg')} ${z.ausstieg.n}× · ${bp(z.ausstieg.avgBp)} · max ${bp(z.maxBp)}</span></div>`
+        `<span class="mono">${t('pf.reibungAusstieg')} ${z.ausstieg.n}× · ${bp(z.ausstieg.avgBp)} · max ${bp(z.maxBp)}</span>` +
+        `${typeof z.usd === 'number' ? `<span class="mono">${t('pf.reibungSumme')} ${money(z.usd)}</span>` : ''}</div>`
       );
     })
     .join('');
@@ -10897,7 +10914,7 @@ function renderQuellen(s: PortfolioStatsDoc): void {
   gruppen.sort((a, b) => a.pnl - b.pnl);
   // Ein Zahlenformat in dieser Karte (§8 Naht): Prozent mit Leerzeichen wie
   // der Max-Drawdown, „+" am P&L wie bei „Gesamt P&L".
-  const kante = (v: number | null): string => (v === null ? '--' : `${v.toFixed(2)} %`);
+  const kante = (v: number | null): string => (v === null ? '--' : `${fest(v, 2)} %`);
   const kanteTon = (v: number | null): string => (v === null ? 'q-luecke' : v < 0 ? 'c-rd' : v > 0 ? 'c-gn' : '');
   const geld = (v: number): string => (v > 0 ? '+' : '') + money(v);
   const kopf =
@@ -10948,7 +10965,7 @@ function renderKapital(s: PortfolioStatsDoc): void {
     box.innerHTML = '';
     return;
   }
-  const pct = (v: number): string => `${v.toFixed(1)} %`;
+  const pct = (v: number): string => `${fest(v, 1)} %`;
   // NEGATIVES Cash sind Schulden (Margin) — das darf nie grün leuchten
   // (Red-Team-Befund 3, 20.08.: „Kapital im Einsatz" auf Kredit ist kein
   // Erfolg, sondern der teuerste Zustand der Karte).
@@ -11014,7 +11031,7 @@ function renderMomentum(m: MomentumDoc | null): void {
             const drin = gehalten.has(eintrag.symbol);
             return (
               `<div class="fl-row" data-sym="${esc(eintrag.symbol)}"><span>${symbolEtikett(eintrag.symbol, false)}</span>` +
-              `<span class="mono ${pnlClass(eintrag.score)}">${eintrag.score >= 0 ? '+' : ''}${eintrag.score.toFixed(1)} %</span>` +
+              `<span class="mono ${pnlClass(eintrag.score)}">${eintrag.score >= 0 ? '+' : ''}${fest(eintrag.score, 1)} %</span>` +
               `<span class="mono">${drin ? t('mo.gehalten') : '—'}</span></div>`
             );
           })
@@ -11133,8 +11150,8 @@ function renderTuneLog(rows: TuneLogRow[]): void {
       const zahlen =
         r.nCandidate > 0
           ? `n=${r.nCandidate} vs. ${r.nIncumbent}` +
-            (r.p !== null ? ` · p=${r.p.toFixed(3)}` : '') +
-            ` · ${t('sk.vorsprung')} ${r.edge >= 0 ? '+' : ''}${r.edge.toFixed(2)}`
+            (r.p !== null ? ` · p=${fest(r.p, 3)}` : '') +
+            ` · ${t('sk.vorsprung')} ${r.edge >= 0 ? '+' : ''}${fest(r.edge, 2)}`
           : t('tn.keineSchattenTrades');
       return (
         `<div class="tn-e"><div class="tn-h"><span class="tn-nm">${esc(r.change || labelVariantId(r.variantId))}</span>${marke}` +
@@ -11205,7 +11222,7 @@ function renderStruktur(d: StrukturDoc | null): void {
             ? `<span class="tn-tag tn-ok">${t('sk.befoerdert')}</span>`
             : `<span class="tn-tag">${t('sk.abgelehnt')}</span>`;
       const fmt = (v: number | null | undefined): string =>
-        typeof v === 'number' ? v.toFixed(2) : '--';
+        typeof v === 'number' ? fest(v, 2) : '--';
       const zahlen =
         r.art === 'start'
           ? `${t('sk.versuch')} ${r.nVersuche}`
@@ -11494,7 +11511,7 @@ function renderTradeJournal(rows: JournalRow[]): void {
       return (
         `<div class="tn-e"><div class="tn-h"><span class="tn-nm" data-sym="${esc(r.symbol)}">${symbolEtikett(r.symbol, false)} · ${
           r.side === 'buy' ? t('sk.kauf') : t('sk.verkauf')
-        } · ${r.qty}</span>${marke}` +
+        } · ${fmtMenge(r.qty)}</span>${marke}` +
         `<span class="tn-t mono">${zeit}</span></div>` +
         `<div class="tn-r">${esc(these)}</div>` +
         (kontext ? `<div class="tn-n mono">${esc(kontext)}</div>` : '') +
@@ -11580,7 +11597,7 @@ function positionExit(p: Position, live: number | undefined): void {
     return;
   }
   const v = live !== undefined && live > 0 ? schlussVorschau(p, live) : null;
-  const was = `${p.side === 'short' ? t('px.frageShort') : t('px.frageLong')} ${p.qty} ${p.symbol}`;
+  const was = `${p.side === 'short' ? t('px.frageShort') : t('px.frageLong')} ${fmtMenge(p.qty)} ${p.symbol}`;
   const text = v
     ? `${was}: ${t('px.fuerCa')} ${money(v.betrag)}, ${t('px.ergebnisCa')} ${money(v.ergebnis)}. ${t('px.nochmal')}`
     : `${was}. ${t('px.ohneKurs')} ${t('px.nochmal')}`;
@@ -11597,7 +11614,7 @@ function handelsMeldung(symbol: string, side: 'buy' | 'sell', trade: HandelsErge
   const wort = side === 'buy' ? t('mtr.gekauft') : t('mtr.verkauft');
   if (!trade) return `${wort}: ${symbol} — ${t('mtr.inklGebuehren')}`;
   const ergebnis = typeof trade.pnl === 'number' ? ` · ${t('px.ergebnis')} ${money(trade.pnl)}` : '';
-  return `${wort}: ${trade.qty} ${symbol} ${t('px.zu')} ${fmtNum(trade.price)}${ergebnis}`;
+  return `${wort}: ${fmtMenge(trade.qty)} ${symbol} ${t('px.zu')} ${fmtNum(trade.price)}${ergebnis}`;
 }
 
 /** Eine Order zur Zeit: Ein Krypto-Kauf wartet bis zu ~12 s auf den Fill —
@@ -11677,7 +11694,7 @@ function mtRecompute(): void {
   halte.hidden = pos === undefined;
   if (pos) {
     const v = price !== null ? schlussVorschau(pos, price) : null;
-    halte.textContent = `${t(pos.side === 'short' ? 'mtr.halteShort' : 'mtr.halteLong')} ${pos.qty} ${pos.symbol}. ${t('mtr.schliesstAlles')}`
+    halte.textContent = `${t(pos.side === 'short' ? 'mtr.halteShort' : 'mtr.halteLong')} ${fmtMenge(pos.qty)} ${pos.symbol}. ${t('mtr.schliesstAlles')}`
       + (v ? ` ${t('px.fuerCa')} ${money(v.betrag)}, ${t('px.ergebnisCa')} ${money(v.ergebnis)}.` : '');
   }
 
@@ -11729,7 +11746,7 @@ function mtSelect(sym: string): void {
       mtRecompute();
     }),
     watchLatestIndicators(sym, (row) => {
-      $('mtRsi').textContent = row?.rsi != null ? row.rsi.toFixed(1) : '--';
+      $('mtRsi').textContent = row?.rsi != null ? fest(row.rsi, 1) : '--';
       const m = $('mtMacd');
       if (row?.macd) {
         const bull = row.macd.histogram > 0;
@@ -11805,10 +11822,10 @@ function wireManualTrade(): void {
     const total = mtState.price !== null ? money(kaufVorschau(sym, qty, mtState.price).gesamt) : '';
     $(side === 'buy' ? 'mtBuy' : 'mtSell').textContent =
       side === 'buy' && pos?.side === 'short'
-        ? `✓ ${t('mtr.shortSchliessen')}: ${pos.qty} ${sym} — ${t('mtr.bestaetigen')}`
+        ? `✓ ${t('mtr.shortSchliessen')}: ${fmtMenge(pos.qty)} ${sym} — ${t('mtr.bestaetigen')}`
       : side === 'buy'
         ? `✓ ${qty} × ${sym}${total ? ` ${t('mtr.fuer')} ${total}` : ''} — ${t('mtr.bestaetigen')}`
-        : `✓ ${pos ? `${pos.qty} ${sym}` : `${qty} ${sym} (Short)`} ${t('mtr.jetztVerkaufen')} — ${t('mtr.bestaetigen')}`;
+        : `✓ ${pos ? `${fmtMenge(pos.qty)} ${sym}` : `${fmtMenge(qty)} ${sym} (Short)`} ${t('mtr.jetztVerkaufen')} — ${t('mtr.bestaetigen')}`;
     // 6 s Bedenkzeit, dann entschärfen — verhindert versehentliche Doppelklicks
     mtState.arm = { side, timer: window.setTimeout(mtDisarm, 6000) };
   };
@@ -12102,7 +12119,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
     }),
     watchForecastStats((stats) => {
       $('fcAcc').textContent =
-        stats?.dirAccuracy != null ? `${stats.dirAccuracy.toFixed(1)} %` : '--';
+        stats?.dirAccuracy != null ? `${fest(stats.dirAccuracy, 1)} %` : '--';
       $('fcScored').textContent = String(stats?.scored ?? 0);
       $('fcLb').textContent = stats?.best ? String(stats.best.lookback) : '--';
       $('fcTuning').textContent = stats?.tuningActive
@@ -13032,7 +13049,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
         ($('bkLiveBox') as HTMLElement).hidden = true;
         $('bkOut').innerHTML =
           `<div class="hint">✓ ${escText(r.maskiert)} ${t('mt.verbunden')} — ` +
-          `${escText(r.kontoStatus)}, ${r.cash.toFixed(2)} $ ${t('br.barbestand')}. ` +
+          `${escText(r.kontoStatus)}, ${fest(r.cash, 2)} $ ${t('br.barbestand')}. ` +
           `${escText(r.meldung)}</div>`;
       })
       .catch((e) => {

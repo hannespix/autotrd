@@ -681,8 +681,11 @@ select.inp option { background: var(--card-solid); color: var(--t1); }
    positionierter Layer nur Ballast. */
 .pf-spark { width: 100%; height: 34px; display: block; margin: 2px 0 6px; }
 .pf-spark[hidden] { display: none; }
-.pf-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 10px; }
-@media (max-width: 420px) { .pf-grid { grid-template-columns: repeat(2, 1fr); } }
+/* Spalten nach der Breite der KARTE, nicht des Fensters: In der 280-px-Spalte
+   am Desktop brach „10.035,97 $“ sonst vor dem Dollarzeichen um. */
+.pf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px 10px; }
+.pf-zeile { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.pf-grid .smv, .pf-zeile .smv { white-space: nowrap; }
 /* Strategie löschen (26.07.): dezent bis zur Armierung, dann unmissverständlich */
 .st-del { margin-left: auto; color: var(--t3); }
 .st-del.armed { color: var(--on-rd); background: var(--rd); border-color: var(--rd); }
@@ -1028,6 +1031,8 @@ select.inp option { background: var(--card-solid); color: var(--t1); }
 .q-klasse { font-weight: 600; background: var(--hair); }
 .q-klasse span:first-child { color: var(--t1); }
 .q-luecke { color: var(--t3); }
+.ex-row { grid-template-columns: minmax(0, 1fr) max-content max-content; gap: 8px; }
+.ex-row span:first-child { overflow: hidden; text-overflow: ellipsis; }
 /* Die Quellen-Tabelle ist eine Entscheidungstabelle: Legende + je Klasse
    Kopf und Wege. Mit dem 168-px-Deckel von .fl-tbl lag die beste Zeile
    hinter dem Scroll (Bildbefund 08.10.) — 2 Klassen × 4 Wege passen in 360 px. */

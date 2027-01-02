@@ -101,7 +101,7 @@ describe('Stufe 3 — Gewicht und Untätigkeits-Alarm im Betriebszustand', () =>
     expect(stelle).toBeGreaterThan(-1);
     const block = dashboard.slice(stelle, stelle + 700);
     expect(block).toContain('whyChip(');
-    expect(block).toContain("`${t('ew.kiGewicht')} ×${gewicht.toFixed(2)}`");
+    expect(block).toContain("`${t('ew.kiGewicht')} ×${fest(gewicht, 2)}`");
     expect(block).toContain("gewicht > 1 ? 'var(--gn)' : 'var(--yl,#d9a441)'");
     expect(block).toContain("t('ew.kiGewichtTitel')");
     expect(block).toContain("${faelle} ${t('ew.kiFaelle')}");

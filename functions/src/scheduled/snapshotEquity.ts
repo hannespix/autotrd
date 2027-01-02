@@ -468,6 +468,7 @@ export async function snapshotAll(now = new Date()): Promise<SnapshotResult> {
             side: seite,
             rawPrice: rohKurs,
             fillPrice: fillKurs,
+            ...(typeof t.get('qty') === 'number' ? { qty: t.get('qty') as number } : {}),
             assetClass: classify(symbol),
             eroeffnend: !(typeof pnl === 'number' && Number.isFinite(pnl)),
           });
@@ -668,6 +669,9 @@ export async function snapshotAll(now = new Date()): Promise<SnapshotResult> {
         maxDDPct: dd.maxDDPct,
         currentDDPct: dd.currentDDPct,
         trades: ts.n,
+        // Gerechnet wird über höchstens so viele Buchungen (Käufe und Verkäufe).
+        // Ist das Fenster voll, fehlen ältere — die Anzeige sagt es.
+        fenster: { buchungen: tradesSnap.size, voll: tradesSnap.size >= TRADES_WINDOW },
         wins: ts.wins,
         winRatePct: ts.winRatePct,
         profitFactor: ts.profitFactor,
