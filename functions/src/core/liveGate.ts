@@ -70,6 +70,22 @@ export function resolveBrokerMode(
 }
 
 /**
+ * Handelt dieses Konto WIRKLICH mit echtem Geld (alle drei Bedingungen)?
+ *
+ * Dann sind dort bis auf Weiteres nur Ausstiege erlaubt (M14). Ein Konto, das
+ * auf live geschaltet, aber noch nicht reif ist, zählt ausdrücklich nicht: Es
+ * handelt im Buch weiter, sonst würde es nie reif (s. Kopf).
+ */
+export async function nurAusstiege(
+  uid: string,
+  strategy: { broker: { mode?: BrokerMode | undefined } },
+): Promise<boolean> {
+  // Erst die zwei kostenlosen Bedingungen — die Reife kostet Lesezugriffe.
+  return resolveBrokerMode(strategy) === 'live'
+    && resolveBrokerMode(strategy, await reifeFuerKonto(uid)) === 'live';
+}
+
+/**
  * Reife-Befund für ein Konto.
  *
  * Fehler beim Lesen werden NICHT durchgereicht, sondern zu einem negativen
@@ -81,7 +97,9 @@ export async function reifeFuerKonto(uid: string): Promise<ReifeBefund> {
   const db = getFirestore();
   try {
     const userRef = db.collection('users').doc(uid);
-    const [stats, equity] = await Promise.all([
+    const [konto, letzte, stats, equity] = await Promise.all([
+      userRef.get(),
+      userRef.collection('equity').orderBy('date', 'desc').limit(1).get(),
       userRef.collection('stats').doc('main').get(),
       userRef
         .collection('equity')
@@ -94,6 +112,8 @@ export async function reifeFuerKonto(uid: string): Promise<ReifeBefund> {
     const kosten = stats.get('costs') as { fees?: number; grossPnl?: number } | undefined;
     const fees = kosten?.fees ?? 0;
     const brutto = kosten?.grossPnl ?? 0;
+    const basis = (konto.get('wallet.baseCapital') ?? konto.get('settings.strategy.broker.initialCapital')) as number | undefined;
+    const stand = letzte.docs[0]?.get('equity') as number | undefined;
     return liveReife({
       trades,
       profitFactor: (stats.get('profitFactor') as number | null | undefined) ?? null,
@@ -102,6 +122,7 @@ export async function reifeFuerKonto(uid: string): Promise<ReifeBefund> {
       // haben Geld eingebracht".
       feeShare: Math.abs(brutto) > 0 ? fees / Math.abs(brutto) : null,
       netPnl: trades > 0 ? brutto - fees : null,
+      gesamtPnl: typeof basis === 'number' && typeof stand === 'number' ? stand - basis : null,
       // Messstrecke = Länge der Equity-Serie. Ein Reset löscht sie, und das
       // ist gewollt: Wer eine schlechte Strecke wegwirft, behält nicht deren
       // Reife.

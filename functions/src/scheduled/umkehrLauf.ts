@@ -56,6 +56,7 @@ import {
 import { UMKEHR_KRYPTO_LIMIT_PUFFER, executeTrade, kapitalDeckel, resolveBrokerMode } from '../core/broker.js';
 import { kontoTore, symbolSperreAusVermerk } from '../core/kontoTore.js';
 import { assetStand, brokerVerbindung, verbindungUnlesbar } from '../core/orderRouting.js';
+import { nurAusstiege } from '../core/liveGate.js';
 import { mitStempel } from '../core/laufStempel.js';
 import { heileSchutz } from '../core/schutzStop.js';
 import { mayTrade } from '../core/access.js';
@@ -438,13 +439,18 @@ export function planFrisch(plan: UmkehrPlan | undefined, now: Date): plan is Umk
   return Number.isFinite(alter) && alter >= 0 && alter <= PLAN_MAX_ALTER_TAGE * 86_400_000;
 }
 
-/** Konten, die die Umkehr handeln (Paper, freigeschaltet, laufend). */
+/**
+ * Konten, die die Umkehr handeln (freigeschaltet, laufend). Echtgeld-Konten
+ * sind seit 02.01.2027 dabei, aber nur zum VERKAUFEN (`toreFuer`): Vorher
+ * übersprang der Lauf sie ganz, und eine Umkehr-Position hätte nur noch die
+ * Notbremse gekannt.
+ */
 async function umkehrKonten(): Promise<FirebaseFirestore.QueryDocumentSnapshot[]> {
   const db = getFirestore();
   const snap = await db.collection('users').where('settings.strategy.engine.mode', '==', 'umkehr').get();
   return snap.docs.filter((d) => {
     const roh = d.get('settings.strategy') as Strategy | undefined;
-    return !!roh && isStrategy(roh) && roh.engine.running === true && resolveBrokerMode(roh) === 'paper' && mayTrade(d.data());
+    return !!roh && isStrategy(roh) && roh.engine.running === true && mayTrade(d.data());
   });
 }
 
@@ -652,7 +658,7 @@ async function fuehreAus(
         .filter(([sym]) => !symbolSperreAusVermerk(abgleich, sym, now))
         .slice(0, SCHUTZ_RUNDE_MAX);
       if (faellig.length === 0) return;
-      const verbindung = await brokerVerbindung(k.id).catch(() => null);
+      const verbindung = await brokerVerbindung(k.id, undefined, { ausstieg: true }).catch(() => null);
       if (!verbindung) return;
       const kennung = `${laufId}-heil-${now.toISOString().slice(11, 16).replace(':', '')}`;
       for (const [sym, p] of faellig) {
@@ -990,10 +996,14 @@ function standSchreiben(teil: 'abend' | 'morgen' | 'krypto', wert: Record<string
   return getFirestore().doc('meta/umkehr').set({ [teil]: wert }, { mergeFields: [teil] });
 }
 
-function toreFuer(k: FirebaseFirestore.QueryDocumentSnapshot, now: Date): { clamped: Strategy; handel: string | null; einstieg: string | null } {
+async function toreFuer(
+  k: FirebaseFirestore.QueryDocumentSnapshot,
+  now: Date,
+): Promise<{ clamped: Strategy; handel: string | null; einstieg: string | null }> {
   const roh = k.get('settings.strategy') as Strategy;
   const clamped = clampStrategyRisk(structuredClone(roh));
   const t = kontoTore(k, clamped, now);
+  if (await nurAusstiege(k.id, roh)) return { clamped, handel: t.handel, einstieg: 'live_verriegelt' };
   // PDT gilt nicht: Die Umkehr hält über Nacht, ein Kauf plant keinen Daytrade.
   return { clamped, handel: t.handel, einstieg: t.einstieg === 'pdt_schutz' ? null : t.einstieg };
 }
@@ -1046,7 +1056,7 @@ export async function runUmkehrAbend(now = new Date()): Promise<{ konten: number
       // rechnet auf gestrigen Kerzen): nicht mit ausgefuehrtAm = null
       // überschreiben, sonst handelte der nächste Morgen ihn ein zweites Mal.
       if (alt?.tag === tag && alt.ausgefuehrtAm) continue;
-      const { clamped } = toreFuer(k, now);
+      const { clamped } = await toreFuer(k, now);
       const pos = gehalten.get(k.id) ?? new Map<string, Position>();
       const plan = kontoPlan(pos, signale, ausstiegeAus(pos, kerzen, boerse), umkehrParameterFuer(null).maxPositionen, klasseErlaubt(clamped));
       const voll: UmkehrPlan = { tag, erstelltAt: now.toISOString(), ...plan, ausgefuehrtAm: null };
@@ -1150,7 +1160,7 @@ export async function runUmkehrMorgen(now = new Date()): Promise<{ konten: numbe
       // der gestrige Plan nicht ein zweites Mal kaufen — auf einem Signal,
       // das 2–4 Tage alt ist, oder in eine gerade gebremste Position zurück.
       if (plan.ausgefuehrtAm) continue;
-      const tore = toreFuer(k, now);
+      const tore = await toreFuer(k, now);
       if (tore.handel) {
         logger.info(`Umkehr-Morgenlauf ${k.id}: übersprungen — ${tore.handel}`);
         continue;
@@ -1231,7 +1241,7 @@ export async function runUmkehrNachholung(now = new Date()): Promise<{ offen: nu
       // Nur der Plan von HEUTE: Fiel der Abendlauf aus, läge hier noch der
       // schon gehandelte von gestern — dessen Signal gilt nicht mehr.
       if (plan.ausgefuehrtAm && plan.ausgefuehrtAm !== kerzenTag('stocks_us', now.getTime())) continue;
-      const tore = toreFuer(k, now);
+      const tore = await toreFuer(k, now);
       if (tore.handel) continue;
       const ps = await k.ref.collection('positions').get();
       const faellig = offeneAusstiege(plan.verkaufen, new Map(ps.docs.map((d) => [d.id, d.data() as Position])), plan.erstelltAt);
@@ -1286,7 +1296,7 @@ export async function runUmkehrKrypto(now = new Date()): Promise<{ konten: numbe
     try {
       const stand = k.ref.collection('meta').doc('umkehrKrypto');
       const schonHeute = (await stand.get()).get('tag') === tag; // KÄUFE je UTC-Tag genau einmal
-      const tore = toreFuer(k, now);
+      const tore = await toreFuer(k, now);
       if (tore.handel) continue;
       const pos = gehalten.get(k.id) ?? new Map<string, Position>();
       if (schonHeute) {

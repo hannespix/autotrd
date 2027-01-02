@@ -143,7 +143,7 @@ describe('Root-Cause-Fix: restStorniert überlebt die Nachbuchung', () => {
     expect(ab).toBeGreaterThan(-1);
     const bis = broker.indexOf('\n  }', ab);
     const block = broker.slice(ab, bis);
-    expect(block).toContain('schliesst ? routing.restStorniert === true : undefined,');
+    expect(block).toContain('schliesst ? restTot : undefined,');
   });
 
   it('der pflegeSchutz-Fehlerzweig übergibt restStorniert:true — sie storniert den Rest ja selbst', () => {

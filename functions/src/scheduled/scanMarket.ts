@@ -127,7 +127,6 @@ import {
   executeTrade,
   kapitalDeckel,
   merkeUnbookedFill,
-  resolveBrokerMode,
   riskExitReason,
   type MarginBudget,
 } from '../core/broker.js';
@@ -135,8 +134,8 @@ import { abgleichFuerKonto } from '../core/brokerAbgleich.js';
 import { ladeUniversumSymbole } from '../core/universumLeser.js';
 import { raeumeWaisen } from '../core/brokerBindung.js';
 import { brokerVerbindung } from '../core/orderRouting.js';
-import { pflegeSchutz } from '../core/schutzStop.js';
-import { reifeFuerKonto } from '../core/liveGate.js';
+import { heileSchutz, pflegeSchutz } from '../core/schutzStop.js';
+import { nurAusstiege } from '../core/liveGate.js';
 import { accessLevelOf, mayTrade } from '../core/access.js';
 import {
   applyPredictionVote,
@@ -934,7 +933,7 @@ async function executeUserTrades(
     // gezogen. Jetzt läuft das Konto normal durch den Scan, und die
     // Verriegelung sitzt dort, wo sie hingehört — als erster Grund in
     // `entrySperre`. Exits durchlaufen die Sperre nie (siehe deren Kopf).
-    const liveVerriegelt = resolveBrokerMode(strategy, await reifeFuerKonto(uid)) !== 'paper';
+    const liveVerriegelt = await nurAusstiege(uid, strategy);
     if (liveVerriegelt) konten.live_verriegelt += 1;
     // Gate VOR der Risiko-Klammer, damit beide Pfade (Signal + Ausführung)
     // dasselbe gedeckelte Gewicht sehen.
@@ -1349,8 +1348,15 @@ async function executeUserTrades(
         // gebucht statt ein zweiter Verkauf versucht. Steht die Order noch,
         // zieht die Pflege sie dem Trailing nach (nach der Wasserstands-
         // Fortschreibung oben, damit das frische Hoch zählt).
+        if (pos.broker === true && !pos.schutz?.orderId) {
+          /* Echtgeld ohne Stop (02.01.2027): Ließ sich der Bestand beim Anlegen
+           * nicht belegen, holt der nächste Scan ihn nach. Auf Papier übernimmt
+           * das weiter die Schutz-Runde des Umkehr-Laufs. */
+          const v = await brokerVerbindung(uid, undefined, { ausstieg: true });
+          if (v?.mode === 'live') await heileSchutz(v, uid, symbol, pos, resolveRisk(clamped.engine, cls), cls, scanId);
+        }
         if (pos.broker === true && pos.schutz?.orderId) {
-          const verbindung = await brokerVerbindung(uid);
+          const verbindung = await brokerVerbindung(uid, undefined, { ausstieg: true });
           if (verbindung) {
             const befund = await pflegeSchutz(
               verbindung,

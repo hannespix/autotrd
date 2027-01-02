@@ -55,6 +55,7 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { logger } from 'firebase-functions/v2';
 import {
   alpacaKonto,
+  alpacaPositionen,
   schluesselArt,
   type AlpacaSchluessel,
 } from '../core/alpacaBroker.js';
@@ -115,6 +116,55 @@ export function maskiere(keyId: string): string {
   const k = keyId.trim();
   if (k.length <= 10) return `${k.slice(0, 2)}…`;
   return `${k.slice(0, 4)}…${k.slice(-4)}`;
+}
+
+/** Zu welchem Depot die Broker-Positionen im Buch zuletzt gehörten. */
+const DEPOT_ZULETZT = 'depotZuletzt';
+
+/**
+ * Positionen eines ANDEREN Depots werden reine Buch-Positionen
+ * (Echtgeld-Paket 02.01.2027).
+ *
+ * `broker: true` sagt nur „liegt beim Broker", nicht bei welchem. Nach dem
+ * Wechsel von Papier auf Echtgeld wäre der Ausstieg einer alten
+ * Papier-Position als Verkauf ans echte Depot gegangen, wo sie nie lag: ein
+ * Leerverkauf mit echtem Geld. Dasselbe Depot wieder verbunden → nichts
+ * ändert sich. Ist unbekannt, woher sie stammen, entscheidet der Bestand.
+ */
+export async function loeseFremdePositionen(
+  uid: string,
+  accountId: string,
+  art: 'paper' | 'live',
+  schluessel: AlpacaSchluessel,
+): Promise<number> {
+  const user = getFirestore().collection('users').doc(uid);
+  const [jetzt, zuletzt, positionen] = await Promise.all([
+    user.collection(BROKER_DOC).doc(BROKER_ID).get(),
+    user.collection(BROKER_DOC).doc(DEPOT_ZULETZT).get(),
+    user.collection('positions').get(),
+  ]);
+  const alt = (jetzt.get('accountId') ?? zuletzt.get('accountId')) as string | undefined;
+  const broker = alt === accountId ? [] : positionen.docs.filter((d) => d.get('broker') === true);
+  // Aus einem früheren Wechsel: Stücke, die in genau DIESEM Depot liegen.
+  const zurueck = positionen.docs.filter((d) => d.get('broker') !== true && d.get('ausDepot') === accountId);
+  if (broker.length === 0 && zurueck.length === 0) return 0;
+  const hier = new Set<string>();
+  if (!alt || zurueck.length > 0) {
+    try {
+      for (const p of await alpacaPositionen(art, schluessel)) hier.add(`${p.symbol}|${p.seite}`);
+    } catch (e) {
+      // Ohne diese Antwort wüsste niemand, wem die Positionen gehören.
+      throw new HttpsError('failed-precondition', `srv.verbindungFehlgeschlagen|${(e as Error).message}`);
+    }
+  }
+  const liegtHier = (d: (typeof positionen.docs)[number]): boolean => hier.has(`${d.id}|${d.get('side') === 'short' ? 'short' : 'long'}`);
+  const fremd = alt ? broker : broker.filter((d) => !liegtHier(d));
+  // `update`: Eine inzwischen geschlossene Position darf nicht wieder auftauchen.
+  await Promise.all([
+    ...fremd.map((d) => d.ref.update({ broker: false, schutz: null, ...(alt ? { ausDepot: alt } : {}) }).catch(() => undefined)),
+    ...zurueck.filter(liegtHier).map((d) => d.ref.update({ broker: true }).catch(() => undefined)),
+  ]);
+  return fremd.length;
 }
 
 export async function verbindeBroker(
@@ -210,6 +260,10 @@ export async function verbindeBroker(
     logger.warn(`connectBroker ${uid}: Depot bereits gebunden seit ${bindung.seit}`);
     throw new HttpsError('failed-precondition', bindungsMeldung(bindung.seit));
   }
+
+  // VOR dem Speichern: Ab dann gingen Verkäufe alter Positionen ins neue Depot.
+  const fremd = await loeseFremdePositionen(uid, konto.id, art, schluessel);
+  if (fremd > 0) logger.info(`connectBroker ${uid}: ${fremd} Position(en) gehören nicht zu diesem Depot — ab jetzt reine Buch-Positionen`);
 
   await getFirestore()
     .collection('users')
@@ -320,6 +374,12 @@ export async function trenneBroker(uid: string): Promise<TrennErgebnis> {
   // muss IMMER möglich sein, siehe Gate-Kommentar unten). Der Sweep ist
   // Best-Effort mit den Schlüsseln aus der Hand; sein Befund geht ehrlich
   // in die Antwort.
+  /* Merken, zu WELCHEM Depot die Broker-Positionen im Buch gehören — erst
+   * das nächste Verbinden entscheidet, ob es dasselbe ist. */
+  const altesDepot = vorher.get('accountId') as string | undefined;
+  if (altesDepot) {
+    await db.collection('users').doc(uid).collection(BROKER_DOC).doc(DEPOT_ZULETZT).set({ accountId: altesDepot }).catch(() => undefined);
+  }
   await ref.delete();
   /* Depot-Bindung mit lösen — sonst bliebe das Depot für immer belegt und
    * niemand könnte es je wieder verbinden, auch dieser Nutzer nicht.

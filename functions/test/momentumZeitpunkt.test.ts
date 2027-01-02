@@ -67,7 +67,7 @@ describe('Quelltext-Wächter', () => {
   });
 
   it('PDT bremst Momentum und Sockel NICHT (Wochen-Halten, kein Daytrade)', () => {
-    expect(quelle.match(/const tore = toreRoh\.einstieg === 'pdt_schutz' \? \{ \.\.\.toreRoh, einstieg: null \} : toreRoh;/g)?.length).toBe(2);
+    expect(quelle.match(/const tore = torFuer\(toreRoh, await nurAusstiege\(userDoc\.id, roh\)\);/g)?.length).toBe(2);
   });
 
   it('Zeitplan jedes Scheduler-Jobs stimmt zwischen Code und Diagnose überein', () => {

@@ -73,5 +73,7 @@ describe('bewerteAbgleich', () => {
     expect(bewerteAbgleich({}).ok).toBe(true);
     expect(bewerteAbgleich({ fehlbestand: 1 }).ok).toBe(false);
     expect(bewerteAbgleich({ shortOhneBuch: 1 }).text).toContain('Leerverkauf');
+    expect(bewerteAbgleich({ echtgeldWartet: true }).text).toContain('echtem Geld');
+    expect(bewerteAbgleich({ fehler: 1 }).text).toContain('nicht erreichbar');
   });
 });

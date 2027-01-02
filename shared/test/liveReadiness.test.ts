@@ -29,6 +29,18 @@ const reif = (over: Partial<ReifeKennzahlen> = {}): ReifeKennzahlen => ({
 });
 
 describe('liveReife — öffnet nur, wenn ALLES stimmt', () => {
+  it('offene Verluste zählen: +1.200 $ realisiert, −5.000 $ insgesamt ist NICHT reif (02.01.2027)', () => {
+    const b = liveReife(reif({ gesamtPnl: -5000 }));
+    expect(b.bereit).toBe(false);
+    expect(b.offeneCodes).toEqual(['nettoergebnis']);
+    expect(b.kriterien.find((x) => x.code === 'nettoergebnis')!.ist).toBe('-5000.00 $');
+    // offene Gewinne machen ein realisiertes Minus umgekehrt nicht gut
+    expect(liveReife(reif({ netPnl: -10, gesamtPnl: 900 })).bereit).toBe(false);
+    // unbekannt ist nicht erfüllt; nicht übergeben lässt alles beim Alten
+    expect(liveReife(reif({ gesamtPnl: null })).bereit).toBe(false);
+    expect(liveReife(reif({ gesamtPnl: 900 })).bereit).toBe(true);
+  });
+
   it('gibt bei erfüllten Kriterien frei', () => {
     const b = liveReife(reif());
     expect(b.bereit).toBe(true);

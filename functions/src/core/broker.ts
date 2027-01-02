@@ -46,6 +46,7 @@ import {
   alpacaOrderAbfragen,
   alpacaOrderPerClientId,
   alpacaOrderStornieren,
+  alpacaBestand,
   alpacaPosition,
   rundeLimitPreis,
   warteAufFill,
@@ -56,7 +57,9 @@ import {
   brokerVerbindung,
   brokerVorpruefung,
   eigeneOffeneOrder,
+  brokerVerbindungLesend,
   routeOrder,
+  type BrokerVerbindung,
   type OffeneOrderVermerk,
   verbindungUnlesbar,
 } from './orderRouting.js';
@@ -936,6 +939,13 @@ export interface TradeRequest {
    */
   aufstockung?: boolean;
   /**
+   * NUR schließen (Echtgeld-Paket 02.01.2027): Ist die Position beim Ausführen
+   * schon weg (der Puls war schneller), passiert nichts — statt dass aus
+   * „Short eindecken" ein neuer Kauf wird. Für Aufträge mit `riskExit` gilt
+   * dasselbe ohne dieses Feld.
+   */
+  nurSchliessen?: boolean;
+  /**
    * Bruchstücke beim Kauf erlaubt, auch für Aktien/ETFs (Umkehr, 04.12.).
    * Gilt NUR für die Papier-Buchung eines Kontos ohne Broker: Beim Broker
    * entscheidet `asset.fractionable`, und ein echter Fill wird ohnehin
@@ -1215,13 +1225,65 @@ export async function merkeUnbookedFill(
  * verändertes Verhalten. Das ist der Normalfall: Die meisten Konten handeln
  * im eigenen Buch, und ein Papierkonto ist Opt-in.
  */
+/** Schließt ein Auftrag dieser Seite die Position (pur)? */
+export function schliesstPosition(side: 'buy' | 'sell', p: Pick<Position, 'side'> | null | undefined): boolean {
+  return !!p && (side === 'sell' ? p.side !== 'short' : p.side === 'short');
+}
+
+/** Sollte nur schließen, aber es ist nichts (mehr) da (pur)? Dann darf nichts Neues entstehen. */
+export function nurSchliessenGeplatzt(req: Pick<TradeRequest, 'nurSchliessen' | 'riskExit'>, schliesst: boolean): boolean {
+  return !schliesst && (req.nurSchliessen === true || (typeof req.riskExit === 'string' && req.riskExit !== ''));
+}
+
+/** Ein Verkauf mit echtem Geld musste warten — für den Wächter: nur der Zeitpunkt, kein Konto (`meta/**` ist öffentlich). */
+async function echtgeldWartet(): Promise<void> {
+  await getFirestore().doc('meta/health').set({ echtgeldWartet: { at: new Date().toISOString() } }, { merge: true }).catch(() => undefined);
+}
+
+/**
+ * Kein Order-Weg, obwohl die Verbindung lesbar ist: kein Broker — oder ein
+ * ECHTGELD-Schlüssel, für den der Handel gerade nicht frei ist
+ * (Echtgeld-Paket 02.01.2027).
+ *
+ * Ein Ausstieg aus einer echten Position braucht keine Live-Reife, wohl aber
+ * Freigabe, Kill-Switch und Nutzer-Schalter. Fehlt davon etwas, wird er
+ * VERTAGT und laut gemeldet, nie nur im Buch gebucht: Dort wäre die Position
+ * weg, beim Broker läge sie ohne Führung. Hält der Broker sie gar nicht
+ * (alte Papier-Position), schließt das Buch sie wie eh und je.
+ */
+async function echtgeldWeg(
+  req: TradeRequest,
+): Promise<{ art: 'buch' } | { art: 'nein'; grund: string } | { art: 'broker'; verbindung: BrokerVerbindung }> {
+  const lesend = await brokerVerbindungLesend(req.uid);
+  if (lesend?.mode !== 'live') return { art: 'buch' };
+  const positionen = getFirestore().doc(`users/${req.uid}`).collection('positions');
+  const pos = (await positionen.doc(req.symbol).get()).data() as Position | undefined;
+  if (!schliesstPosition(req.side, pos)) {
+    /* Einstiege übt ein unreifes Live-Konto im Buch (`liveGate`) — aber nicht
+     * NEBEN echten Positionen: Buch und Depot liefen auseinander. */
+    if ((await positionen.where('broker', '==', true).limit(1).get()).empty) return { art: 'buch' };
+    return { art: 'nein', grund: 'broker_gesperrt' };
+  }
+  if (pos!.broker !== true) return { art: 'buch' };
+  const verbindung = await brokerVerbindung(req.uid, undefined, { ausstieg: true });
+  if (verbindung) return { art: 'broker', verbindung };
+  const bestand = await alpacaBestand(lesend.mode, req.symbol, lesend.schluessel).catch(() => undefined);
+  if (bestand !== undefined) {
+    const befund = exitDeckung(pos!.qty, pos!.side === 'short' ? 'short' : 'long', bestand);
+    if (befund === 'keiner' || befund === 'gegenseite') return { art: 'buch' };
+  }
+  logger.error(`executeTrade ${req.uid} ${req.symbol}: Echtgeld-Handel gesperrt — Ausstieg vertagt, nichts gebucht`);
+  await echtgeldWartet();
+  return { art: 'nein', grund: 'broker_gesperrt' };
+}
+
 export async function executeTrade(
   req: TradeRequest,
   strategy: Strategy,
   laufId: string,
 ): Promise<TradeResult> {
-  const verbindung = await brokerVerbindung(req.uid);
-  if (!verbindung) {
+  let gefunden = await brokerVerbindung(req.uid);
+  if (!gefunden) {
     /* Nie nur im Buch handeln, wenn der Broker bloß gerade nicht LESBAR ist
      * (Prüfbefund 02.01.2027). Bis dahin buchte jedes `null` den Auftrag
      * direkt ins Buch: Ein Lesefehler im Stop-Moment schloss die Position im
@@ -1230,26 +1292,26 @@ export async function executeTrade(
      *
      * Der Ausstieg ist damit nicht gesperrt, sondern VERTAGT: Die Position
      * bleibt im Buch, Puls und Scan versuchen es im nächsten Lauf wieder,
-     * und ein Schutz-Stop beim Broker steht weiter.
-     *
-     * Bewusst NICHT für „hinterlegt, aber verriegelt" (Echtgeld-Schlüssel
-     * ohne Freigabe): Dort liegen auch alte Papier-Positionen mit
-     * `broker: true`, die es im neuen Depot gar nicht gibt — sie hingen für
-     * immer fest (Red-Team 02.01., M2). Das gehört ins Echtgeld-Paket. */
+     * und ein Schutz-Stop beim Broker steht weiter. */
     if (verbindungUnlesbar(req.uid)) {
       const pos = (await getFirestore().doc(`users/${req.uid}/positions/${req.symbol}`).get()).data() as Position | undefined;
-      const schliesstBestand = !!pos && (req.side === 'sell' ? pos.side !== 'short' : pos.side === 'short');
+      const schliesstBestand = schliesstPosition(req.side, pos);
       // Eine reine Buch-Position schließt das Buch weiterhin selbst.
-      if (!schliesstBestand || pos.broker === true) {
+      if (!schliesstBestand || pos?.broker === true) {
         logger.warn(
           `executeTrade ${req.uid} ${req.symbol}: Broker-Verbindung nicht lesbar — `
             + (schliesstBestand ? 'Ausstieg vertagt, nichts gebucht' : 'kein Einstieg'),
         );
         return { executed: false, reason: 'broker_nicht_erreichbar' };
       }
+      return executePaperTrade(req, strategy);
     }
-    return executePaperTrade(req, strategy);
+    const weg = await echtgeldWeg(req);
+    if (weg.art === 'nein') return { executed: false, reason: weg.grund };
+    if (weg.art === 'buch') return executePaperTrade(req, strategy);
+    gefunden = weg.verbindung;
   }
+  const verbindung = gefunden;
 
   const db = getFirestore();
   const userRef = db.doc(`users/${req.uid}`);
@@ -1276,6 +1338,15 @@ export async function executeTrade(
     position !== null &&
     ((req.side === 'buy' && position.side === 'short') ||
       (req.side === 'sell' && position.side !== 'short'));
+  if (nurSchliessenGeplatzt(req, schliesst)) return { executed: false, reason: 'keine_position' };
+  /* HARTER RIEGEL (M14, Red-Team 02.01.2027): Mit echtem Geld wird hier nichts
+   * eröffnet — gleich, wer ruft und was dessen eigene Prüfung ergab. Die Tore
+   * der Aufrufer lesen die Reife getrennt von dieser Funktion; ein einzelner
+   * Lesefehler dort hieß „kein Echtgeld", und der Kauf ging echt raus. */
+  if (!schliesst && verbindung.mode === 'live') {
+    logger.error(`executeTrade ${req.uid} ${req.symbol}: Einstieg mit echtem Geld abgewiesen — nicht freigeschaltet`);
+    return { executed: false, reason: 'broker_gesperrt' };
+  }
   if (schliesst && position.broker !== true) return executePaperTrade(req, strategy);
 
   /* Die Kennung, unter der dieser Auftrag beim Broker ankommt.
@@ -1321,6 +1392,13 @@ export async function executeTrade(
   if (doppelkaufGesperrt(req, position, schliesst)) {
     return { executed: false, reason: 'position_existiert' };
   }
+  /* Aufstocken einer Position, die NUR im Buch steht (Red-Team 02.01.2027):
+   * Der Nachkauf läge beim Broker, der alte Teil nicht — das Buch machte
+   * daraus eine Broker-Position über beides, und Stop wie Verkauf gingen über
+   * Stücke, die es dort nicht gibt. */
+  if (!schliesst && position !== null && position.broker !== true) {
+    return { executed: false, reason: 'position_nur_im_buch' };
+  }
 
   const klasse = req.assetClass ?? classify(req.symbol);
 
@@ -1333,6 +1411,18 @@ export async function executeTrade(
    * statt ein zweiter Verkauf versucht, der einen ungewollten Short
    * eröffnen würde. */
   const schutz = schliesst && position.broker === true ? (position.schutz ?? null) : null;
+  /* Echtgeld: VOR dem Aufheben fragen, ob der Bestand überhaupt lesbar ist.
+   * Ist er es nicht, wartet der Ausstieg (s. u.) — dann soll der Stop, der
+   * beim Broker wacht, auch stehen bleiben. */
+  if (schutz?.orderId && verbindung.mode === 'live') {
+    try {
+      await alpacaBestand(verbindung.mode, req.symbol, verbindung.schluessel);
+    } catch {
+      await echtgeldWartet();
+      logger.warn(`executeTrade ${req.uid} ${req.symbol}: Bestand im echten Depot nicht lesbar — Ausstieg vertagt, Schutz-Stop bleibt`);
+      return { executed: false, reason: 'broker_nicht_erreichbar' };
+    }
+  }
   if (schutz?.orderId) {
     const aufhebung = await schutzAufheben(verbindung, req.uid, req.symbol, schutz).catch(
       (err: unknown) => {
@@ -1455,7 +1545,7 @@ export async function executeTrade(
     balance,
     new Date().toISOString(),
   );
-  const qty = ganzeStueckeWoMoeglich(planeMenge(req, strategy, {
+  let qty = ganzeStueckeWoMoeglich(planeMenge(req, strategy, {
     balance: deckelOrder,
     position,
     effPreis: effSchaetzung,
@@ -1522,22 +1612,43 @@ export async function executeTrade(
     return { executed: false, reason: 'einstieg_order_laeuft' };
   }
 
-  /* MESSUNG (07.12.): Hält der Broker, was das Buch zu verkaufen anschickt?
-   * Nur loggen — der Ausstieg geht unverändert raus. Ein Lesefehler ändert
-   * nichts. */
+  /* Hält der Broker, was das Buch zu verkaufen anschickt? Auf Papier eine
+   * MESSUNG (07.12.): nur loggen, der Ausstieg geht unverändert raus. Mit
+   * ECHTEM Geld ein Riegel (02.01.2027): Ein Verkauf ohne Bestand wäre ein
+   * Leerverkauf ohne Buch und ohne Stop. Dort geht höchstens die gedeckte
+   * Menge raus, und ist der Bestand nicht lesbar, wartet der Ausstieg auf den
+   * nächsten Lauf: Sonst genügte nach „kein Bestand" EIN Aussetzer der
+   * Abfrage für einen echten Leerverkauf. */
+  let gekuerzt = false;
+  let gedeckt: number | null = null;
   if (schliesst && position?.broker === true) {
     try {
-      const bestand = await alpacaPosition(verbindung.mode, req.symbol, verbindung.schluessel);
+      const bestand = await (verbindung.mode === 'live' ? alpacaBestand : alpacaPosition)(verbindung.mode, req.symbol, verbindung.schluessel);
       const buchSeite = position.side === 'short' ? 'short' : 'long';
       const befund = exitDeckung(position.qty, buchSeite, bestand);
       if (befund !== 'ok') {
+        if (verbindung.mode === 'live') gedeckt = befund === 'weniger' ? bestand!.qty : 0;
         logger.warn(
           `EXIT OHNE DECKUNG ${req.uid} ${req.symbol}: ${befund} — Buch ${position.qty} ${buchSeite} / Broker ${bestand ? `${bestand.qty} ${bestand.seite} (frei ${bestand.verfuegbar})` : 'nichts'}; Order über ${qty}`,
         );
       }
     } catch {
-      // Messung darf nie stören.
+      // Auf Papier stört die Messung nie.
+      if (verbindung.mode === 'live') gedeckt = Number.NaN;
     }
+  }
+  if (Number.isNaN(gedeckt)) {
+    await echtgeldWartet();
+    logger.warn(`executeTrade ${req.uid} ${req.symbol}: Bestand im echten Depot nicht lesbar — Ausstieg vertagt`);
+    return { executed: false, reason: 'broker_nicht_erreichbar' };
+  }
+  if (gedeckt !== null && !(gedeckt > 0)) {
+    logger.error(`executeTrade ${req.uid} ${req.symbol}: Echtgeld-Ausstieg nicht gesendet — der Broker hält diese Position nicht`);
+    return { executed: false, reason: 'broker_kein_bestand' };
+  }
+  if (gedeckt !== null && gedeckt < qty) {
+    qty = gedeckt;
+    gekuerzt = true; // Der Rest bleibt im Buch sichtbar, bis der Abgleich ihn klärt.
   }
 
   /* Aufstockung einer Broker-Position (Red-Team 02.01.2027, M2): Solange der
@@ -1590,6 +1701,10 @@ export async function executeTrade(
     ...(umkehrEinstiegBleibtStehen(eroeffnet, einstiegFruh, limitPreis > 0) ? { restStehenLassen: true } : {}),
     laufId: lauf,
   }, undefined, einstiegsWarteFenster(eroeffnet, einstiegFruh, limitPreis > 0));
+  /* Ist, was nicht gefüllt wurde, verifiziert tot? Auch bei einer auf den
+   * Bestand gekürzten Echtgeld-Order: Mehr war nie unterwegs — der Rest bleibt
+   * als Fehlbestand im Buch stehen, statt still ausgebucht zu werden. */
+  const restTot = routing.restStorniert === true || (gekuerzt && (routing.fillMenge ?? qty) >= qty - 1e-9);
   /* Offen gebliebene Order vormerken (Drift-Paket 08.10.) — in BEIDEN
    * Ausgängen: ein teilgefüllter Einstieg, dessen Rest noch arbeitet, ein
    * Einstieg mit unbekanntem Verbleib, ein Exit ohne Fill im Fenster. Der
@@ -1634,7 +1749,7 @@ export async function executeTrade(
       // Routing-Ergebnis, nie aus `req` (das trüge sie hier nie zuverlässig
       // — kein Aufrufer von `executeTrade` setzt sie). Nur für schließende
       // Trades überhaupt relevant, `schlussMenge` greift sonst nirgends.
-      ...(schliesst ? { restStorniert: routing.restStorniert === true } : {}),
+      ...(schliesst ? { restStorniert: restTot } : {}),
     },
     strategy,
   ).catch((err: unknown) => ({
@@ -1669,7 +1784,7 @@ export async function executeTrade(
       // Dieselbe Zusicherung wie oben im Buchungsversuch — sonst schließt
       // ein späterer Nachbuchungsversuch einen echten Teilfill komplett
       // (Red-Team-Befund 25.08.).
-      schliesst ? routing.restStorniert === true : undefined,
+      schliesst ? restTot : undefined,
       schliesst ? null : einstiegsQuelle({ quelle: req.quelle, source: req.source, bucket: req.bucket }),
     );
   }
@@ -1829,7 +1944,8 @@ export async function bucheOffeneOrders(uid: string, strategy: Strategy): Promis
     .get()
     .catch(() => null);
   if (!snap || snap.empty) return leer;
-  const verbindung = await brokerVerbindung(uid);
+  // Nachlauf bucht, storniert Einstiegs-Reste und sichert ab — er eröffnet nichts.
+  const verbindung = await brokerVerbindung(uid, undefined, { ausstieg: true });
   if (!verbindung) return { ...leer, offen: snap.size };
 
   const zahl = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
@@ -2264,6 +2380,11 @@ export async function executePaperTrade(req: TradeRequest, strategy: Strategy): 
         userRef.collection('trades').where('brokerOrderId', '==', req.brokerOrderId).limit(1),
       );
       if (!schon.empty) return { executed: false, reason: 'fill_schon_gebucht' };
+    }
+    if (!(req.fillPreis !== undefined && req.fillPreis > 0)) {
+      // Ein bestätigter Fill wird immer gebucht; alles andere darf nur schließen, was noch da ist.
+      const p = posSnap.exists ? (posSnap.data() as Position) : null;
+      if (nurSchliessenGeplatzt(req, schliesstPosition(req.side, p))) return { executed: false, reason: 'keine_position' };
     }
     const balance = (userSnap.get('wallet.paperBalance') as number | undefined) ?? 0;
     const now = typeof req.ausgefuehrtAt === 'string' && Number.isFinite(Date.parse(req.ausgefuehrtAt))

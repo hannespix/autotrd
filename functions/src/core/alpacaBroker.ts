@@ -545,6 +545,26 @@ export async function alpacaPositionen(
 }
 
 /**
+ * Bestand mit zweitem Weg (Echtgeld-Paket 02.01.2027): Ist die Einzelabfrage
+ * nicht verwertbar (etwa ohne `qty_available`), entscheidet die Gesamtliste.
+ * Nur wenn BEIDE scheitern, wirft sie — sonst vertagte ein einziges fehlendes
+ * Feld einen Ausstieg für immer.
+ */
+export async function alpacaBestand(
+  mode: BrokerMode,
+  symbol: string,
+  schluessel: AlpacaSchluessel | null = null,
+  fetchImpl: FetchLike = fetch,
+): Promise<{ qty: number; seite: 'long' | 'short'; verfuegbar: number } | null> {
+  try {
+    return await alpacaPosition(mode, symbol, schluessel, fetchImpl);
+  } catch {
+    const p = (await alpacaPositionen(mode, schluessel, fetchImpl)).find((x) => x.symbol === symbol);
+    return p ? { qty: p.qty, seite: p.seite, verfuegbar: p.qty } : null;
+  }
+}
+
+/**
  * EINE Position beim Broker — mit der frei verfügbaren Menge.
  *
  * `verfuegbar` (`qty_available`) ist, was keine offene Order reserviert:

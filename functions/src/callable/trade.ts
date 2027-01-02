@@ -22,7 +22,8 @@ import {
   type Quote,
   type Strategy,
 } from '../../../shared/src/index.js';
-import { consumeQuota, executeTrade, kapitalDeckel, resolveBrokerMode } from '../core/broker.js';
+import { consumeQuota, executeTrade, kapitalDeckel } from '../core/broker.js';
+import { nurAusstiege } from '../core/liveGate.js';
 import { brokerVerbindungLesend, verbindungUnlesbar } from '../core/orderRouting.js';
 import { ladeUniversumSymbole } from '../core/universumLeser.js';
 import { kontoTore, symbolSperreAusVermerk } from '../core/kontoTore.js';
@@ -106,11 +107,6 @@ export const trade = onCall(CALLABLE_OPTS, async (request) => {
   const strategy = userSnap.get('settings.strategy') as Strategy | undefined;
   if (!strategy) throw new HttpsError('failed-precondition', 'srv.profilFehltEnsure');
 
-  // M4: Paper only — der Doppel-Guard entscheidet zentral (M13/M14 erweitern das).
-  if (resolveBrokerMode(strategy) !== 'paper') {
-    throw new HttpsError('failed-precondition', 'srv.liveNichtFreigeschaltet');
-  }
-
   /* Risiko-Hülle auch für die Handeingabe (Audit 13.08., H3).
    *
    * Bis dahin ging die UNGEKLAMMERTE Strategie an den Broker: Wer sich
@@ -167,6 +163,12 @@ export const trade = onCall(CALLABLE_OPTS, async (request) => {
   const istEinstieg =
     kauft
     || (side === 'sell' && strategy.signals.allowShort === true && !hatPosition);
+  /* M4: Mit echtem Geld nur Ausstiege (02.01.2027). Bis dahin stand die Prüfung
+   * ganz oben und wies auch Verkäufe ab: Ein Echtgeld-Konto hätte seine eigene
+   * Position nicht von Hand schließen können. */
+  if (istEinstieg && await nurAusstiege(uid, strategy)) {
+    throw new HttpsError('failed-precondition', 'srv.liveNichtFreigeschaltet');
+  }
   if (istEinstieg) {
     // Krypto unterliegt der PDT-Regel nicht (Prüfbefund 05.10.).
     if (tore.einstieg && !(tore.einstieg === 'pdt_schutz' && classify(symbol) === 'crypto')) {
@@ -304,7 +306,10 @@ export const trade = onCall(CALLABLE_OPTS, async (request) => {
         assetClass: classify(symbol),
         // Manueller Verkauf ohne Position wird zum SHORT, wenn der User
         // Leerverkäufe erlaubt hat (Opt-in) — sonst wie bisher 'keine_position'.
-        ...(side === 'sell' && strategy.signals.allowShort === true ? { openShort: true } : {}),
+        ...(side === 'sell' && istEinstieg ? { openShort: true } : {}),
+        // Schließt dieser Auftrag, darf er nie etwas eröffnen — auch nicht, wenn
+        // der Puls die Position in genau diesem Moment selbst geschlossen hat.
+        ...(istEinstieg ? {} : { nurSchliessen: true }),
         // Steckbrief fürs Meta-Labeling: Hand-Trades lernen als eigene Sorte.
         // Bei Öffnungen relevant; bei Schließungen ignoriert ihn der Broker.
         bucket: bucketKey({

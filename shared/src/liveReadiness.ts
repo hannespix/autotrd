@@ -74,6 +74,13 @@ export interface ReifeKennzahlen {
   feeShare: number | null;
   /** Nettoergebnis nach Gebühren; null, wenn zurückgehalten. */
   netPnl: number | null;
+  /**
+   * Gesamtergebnis seit dem Kapitalschnitt INKLUSIVE offener Positionen
+   * (Equity − Kapitalbasis). Ohne es konnte ein Konto mit +200 $ realisiert
+   * und −5.000 $ offen als reif gelten (02.01.2027). `null` = unbekannt und
+   * damit nicht erfüllt; `undefined` = Aufrufer kennt es nicht.
+   */
+  gesamtPnl?: number | null | undefined;
   /** Länge der ununterbrochenen Messstrecke in Tagen. */
   tageStrecke?: number | undefined;
 }
@@ -161,6 +168,10 @@ export function liveReife(
   k: ReifeKennzahlen,
   schwellen: ReifeSchwellen = REIFE_SCHWELLEN,
 ): ReifeBefund {
+  // Das SCHLECHTERE von realisiert und gesamt zählt — offene Verluste sind Verluste.
+  const netto = k.gesamtPnl === undefined
+    ? k.netPnl
+    : k.netPnl === null || k.gesamtPnl === null ? null : Math.min(k.netPnl, k.gesamtPnl);
   const kriterien: ReifeKriterium[] = [
     {
       name: 'Stichprobe',
@@ -189,8 +200,8 @@ export function liveReife(
     {
       name: 'Nettoergebnis',
       code: 'nettoergebnis',
-      erfuellt: k.netPnl !== null && k.netPnl > schwellen.minNetPnl,
-      ist: geld(k.netPnl),
+      erfuellt: netto !== null && netto > schwellen.minNetPnl,
+      ist: geld(netto),
       soll: `> ${schwellen.minNetPnl.toFixed(2)} $`,
     },
     {

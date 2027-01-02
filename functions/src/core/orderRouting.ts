@@ -166,6 +166,17 @@ async function killSwitchAktiv(jetztMs: number = Date.now()): Promise<boolean> {
 export async function brokerVerbindung(
   uid: string,
   jetztMs: number = Date.now(),
+  opts: {
+    /**
+     * Nur zum SCHLIESSEN oder Absichern (Echtgeld-Paket 02.01.2027): Dann
+     * entfällt die Live-Reife — und nur sie. Sie fragt, ob das System gut
+     * genug ist, um echtes Geld zu RISKIEREN; an einem Ausstieg ist nichts zu
+     * verdienen. Mit ihr hinge der Stop ausgerechnet im Verlust: Ein Konto
+     * unter seiner Basis ist nicht reif, also ging kein Verkauf mehr raus.
+     * Betreiber-Freigabe, Kill-Switch und Nutzer-Schalter bleiben Pflicht.
+     */
+    ausstieg?: boolean;
+  } = {},
 ): Promise<BrokerVerbindung | null> {
   const v = await brokerVerbindungLesend(uid, jetztMs);
   if (!v) return null;
@@ -206,7 +217,7 @@ export async function brokerVerbindung(
       .then((d) => d.get('settings.strategy.broker.mode') as unknown)
       .catch(() => null);
     const modus = schalter === 'live' ? 'live' : 'paper';
-    const reife = modus === 'live' ? await reifeFuerKonto(uid) : undefined;
+    const reife = modus === 'live' && opts.ausstieg !== true ? await reifeFuerKonto(uid) : undefined;
     if (resolveBrokerMode({ broker: { mode: modus } }, reife) !== 'live') {
       logger.warn(
         `brokerVerbindung ${uid}: Live-Schlüssel hinterlegt, aber `

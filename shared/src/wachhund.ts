@@ -402,8 +402,11 @@ export const ABGLEICH_SPERRE_MAX_MIN = 60;
  * Buch nicht kennt. Letztere sperren nicht (ein von Hand eröffneter Short ist
  * erlaubt), aber niemand sichert sie ab — das gehört gesagt.
  */
-export function bewerteAbgleich(e: { fehlbestand?: number | undefined; shortOhneBuch?: number | undefined }): AktivitaetUrteil {
+export function bewerteAbgleich(e: { fehlbestand?: number | undefined; shortOhneBuch?: number | undefined; fehler?: number | undefined; echtgeldWartet?: boolean | undefined }): AktivitaetUrteil {
   const teile = [
+    ...(e.echtgeldWartet === true ? ['Ein Verkauf mit echtem Geld wartet, weil der Echtgeld-Handel gesperrt ist'] : []),
+    // Solange die Verbindung nicht lesbar ist, warten dort alle Ausstiege.
+    ...((e.fehler ?? 0) > 0 ? [`${e.fehler} Konto/Konten, deren Broker nicht erreichbar ist — Verkäufe warten`] : []),
     ...((e.fehlbestand ?? 0) > 0 ? [`${e.fehlbestand} Konto/Konten ohne neue Käufe, weil das Buch mehr führt als der Broker`] : []),
     ...((e.shortOhneBuch ?? 0) > 0 ? [`${e.shortOhneBuch} Konto/Konten mit einem Leerverkauf beim Broker, den das Buch nicht kennt`] : []),
   ];
