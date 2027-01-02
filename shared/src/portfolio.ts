@@ -172,6 +172,8 @@ export function roundtripGebuehr(
 export interface TradeStats {
   n: number;
   wins: number;
+  /** Trades mit Verlust — NICHT `n − wins`: Ein Trade mit genau 0 $ ist keins von beidem. */
+  losses: number;
   winRatePct: number | null;
   /** Bruttogewinn / Bruttoverlust; `null` ohne Verluste (statt Infinity). */
   profitFactor: number | null;
@@ -185,7 +187,7 @@ export function tradeStats(closed: ClosedTrade[]): TradeStats {
   const valid = closed.filter((t) => typeof t.pnl === 'number' && Number.isFinite(t.pnl));
   const n = valid.length;
   if (n === 0) {
-    return { n: 0, wins: 0, winRatePct: null, profitFactor: null, expectancy: null, avgWin: null, avgLoss: null };
+    return { n: 0, wins: 0, losses: 0, winRatePct: null, profitFactor: null, expectancy: null, avgWin: null, avgLoss: null };
   }
   const winners = valid.filter((t) => t.pnl > 0);
   const losers = valid.filter((t) => t.pnl < 0);
@@ -195,6 +197,7 @@ export function tradeStats(closed: ClosedTrade[]): TradeStats {
   return {
     n,
     wins: winners.length,
+    losses: losers.length,
     winRatePct: r2((winners.length / n) * 100),
     profitFactor: grossLoss > 0 ? r2(grossWin / grossLoss) : null,
     expectancy: r2(total / n),

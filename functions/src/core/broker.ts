@@ -231,17 +231,8 @@ export async function schutzVerknuepfungLoesen(uid: string, symbol: string): Pro
 }
 
 /**
- * Bereits gebuchte Menge zu einer Broker-Order — Summe über alle Trades mit
- * dieser Kennung (Red-Team 08.10., M3): Bei Teilfüllungen gibt es mehrere
- * Buchungen je Order; „schon gebucht ja/nein" wäre dann die falsche Frage.
- * Nicht lesbar ⇒ 0 (der Aufrufer hat seinen eigenen Zähler als Untergrenze).
- */
-export async function gebuchteMengeJeOrder(uid: string, brokerOrderId: string): Promise<number> {
-  return (await gebuchtJeOrder(uid, brokerOrderId)).menge;
-}
-
-/**
- * Gebuchte Menge UND gebuchter Wert (Σ Menge × Broker-Kurs) je Order — der
+ * Gebuchte Menge UND gebuchter Wert (Σ Menge × Broker-Kurs) je Order, als
+ * Summe über alle Trades mit dieser Kennung (Red-Team 08.10., M3) — der
  * Wert erlaubt dem Ereigniskanal die exakte Tranchen-Preisformel
  * (Nachprüfung 08.10., N1): Der Preis einer fehlenden Tranche ist
  * (Gesamtmenge × Order-Durchschnitt − gebuchter Wert) / fehlende Menge, nicht
@@ -269,6 +260,28 @@ export async function gebuchtJeOrder(uid: string, brokerOrderId: string): Promis
     }
   }
   return out;
+}
+
+/**
+ * Preis der fehlenden Tranche (Nachprüfung 08.10., N1) — pur. Enthält das
+ * Fenster genau den fehlenden Teil, gilt sein gewichteter Preis. Sonst die
+ * exakte Formel aus dem Order-Durchschnitt: (gesamt × Ø − gebuchter Wert) /
+ * fehlt — der Order-Durchschnitt allein mittelte den schon gebuchten Teil ein
+ * zweites Mal (5 @ 100 gebucht, 5 @ 110 folgen: Ø 105 ergäbe 102,5 im Buch).
+ * Unbrauchbare Zwischenwerte fallen auf den Fensterpreis zurück.
+ */
+export function tranchenPreis(
+  fenster: { menge: number; preis: number },
+  gesamt: number,
+  orderAvg: number,
+  schon: number,
+  gebuchtWert: number,
+  fehlt: number,
+): number {
+  if (Math.abs(fenster.menge - fehlt) < 1e-9 || !(orderAvg > 0) || !(fehlt > 0)) return fenster.preis;
+  if (!(schon > 0) || !(gebuchtWert > 0)) return orderAvg;
+  const p = (gesamt * orderAvg - gebuchtWert) / fehlt;
+  return Number.isFinite(p) && p > 0 ? Math.round(p * 10_000) / 10_000 : fenster.preis;
 }
 
 export async function fillSchonGebucht(uid: string, brokerOrderId: string | null | undefined): Promise<boolean> {
@@ -1490,6 +1503,7 @@ export async function executeTrade(
         gebucht: 0,
         soll: laufend.qty,
         lauf,
+        riskExit: req.riskExit,
       });
       logger.info(`executeTrade ${req.uid} ${req.symbol}: schließende Order ${laufend.id} läuft noch — kein zweiter Exit`);
       return { executed: false, reason: 'broker_exit_laeuft' };
@@ -1590,7 +1604,7 @@ export async function executeTrade(
       // ergibt wie ein früher (Red-Team 23.11., M4/N1): den ENTSCHEIDUNGSKURS
       // (sonst misst die Reibung 0 bp Abrutschen — ausgerechnet bei den
       // verzögerten Fills) und die Statistik-Kennung samt Signal-Kontext.
-      ...(schliesst ? {} : {
+      ...(schliesst ? { riskExit: req.riskExit } : {
         kurs: req.price,
         ...(req.bucket ? { bucket: req.bucket } : {}),
         ...(req.signalContext ? { signalContext: req.signalContext } : {}),
@@ -1718,6 +1732,8 @@ export async function merkeOffeneOrder(
   offen: OffeneOrderVermerk,
   mengen: {
     gebucht: number; soll: number; lauf: string; quelle?: string | null;
+    /** Warum geschlossen wurde — sonst stünde im Journal nur „nachgebucht". */
+    riskExit?: string | undefined;
     kurs?: number; bucket?: string; signalContext?: TradeRequest['signalContext'];
   },
 ): Promise<void> {
@@ -1740,6 +1756,7 @@ export async function merkeOffeneOrder(
       // Einstiegsweg des Auftrags (Task 18): Der Nachlauf bucht sonst eine
       // Position ohne Herkunft — und ein Scan-Zeitstempel allein ist mehrdeutig.
       ...(mengen.quelle ? { quelle: mengen.quelle } : {}),
+      ...(mengen.riskExit ? { riskExit: mengen.riskExit } : {}),
       ...(offen.stehenGelassen === true ? { stehenGelassen: true } : {}),
       ...(typeof mengen.kurs === 'number' && mengen.kurs > 0 ? { kurs: mengen.kurs } : {}),
       ...(mengen.bucket ? { bucket: mengen.bucket } : {}),
@@ -1772,6 +1789,7 @@ export async function merkeOffeneOrder(
           sollMenge: mengen.soll,
           lauf: mengen.lauf,
           ...(mengen.quelle ? { quelle: mengen.quelle } : {}),
+      ...(mengen.riskExit ? { riskExit: mengen.riskExit } : {}),
           ...(offen.stehenGelassen === true ? { stehenGelassen: true } : {}),
           at: new Date().toISOString(),
           versuche: 0,
@@ -1821,7 +1839,7 @@ export async function bucheOffeneOrders(uid: string, strategy: Strategy): Promis
     const d = doc.data() as {
       art?: string; clientOrderId?: string; orderId?: string; symbol?: string;
       side?: 'buy' | 'sell'; gebuchteMenge?: number; sollMenge?: number; at?: string; versuche?: number; lauf?: string;
-      quelle?: string;
+      quelle?: string; riskExit?: string;
       stehenGelassen?: boolean; kurs?: number; bucket?: string; signalContext?: TradeRequest['signalContext'];
     };
     if (!d.symbol || (d.side !== 'buy' && d.side !== 'sell') || !d.clientOrderId) {
@@ -1862,8 +1880,16 @@ export async function bucheOffeneOrders(uid: string, strategy: Strategy): Promis
       /* Was schon im Buch steht, zählt — auch wenn ein ANDERER Weg (Puls,
        * Duplicate-Pfad) den Fill gebucht hat, während der Vermerk noch bei 0
        * stand (Red-Team 08.10., M3). Der eigene Zähler ist die Untergrenze. */
-      const gebucht = Math.max(zahl(d.gebuchteMenge), await gebuchteMengeJeOrder(uid, stand.id));
+      const buch = await gebuchtJeOrder(uid, stand.id);
+      const gebucht = Math.max(zahl(d.gebuchteMenge), buch.menge);
       const neu = stand.filledQty - gebucht;
+      // Nur der Preis DIESER Tranche (02.01.2027): Der Order-Durchschnitt
+      // mittelte den schon gebuchten Teil ein zweites Mal. Zählt der eigene
+      // Zähler mehr als das Buch, ist der Wert unvollständig → Durchschnitt.
+      const tranche = tranchenPreis(
+        { menge: 0, preis: stand.filledAvgPreis }, stand.filledQty, stand.filledAvgPreis,
+        gebucht, gebucht - buch.menge < 1e-9 ? buch.wert : 0, neu,
+      );
       if (neu > 1e-9 && stand.filledAvgPreis > 0) {
         const r = await executePaperTrade(
           {
@@ -1872,9 +1898,9 @@ export async function bucheOffeneOrders(uid: string, strategy: Strategy): Promis
             side: d.side,
             // Entscheidungskurs aus dem Vermerk, wo es ihn gibt — sonst
             // mäße die Reibung für nachgebuchte Fills 0 bp (M4).
-            price: eroeffnend && zahl(d.kurs) > 0 ? zahl(d.kurs) : stand.filledAvgPreis,
+            price: eroeffnend && zahl(d.kurs) > 0 ? zahl(d.kurs) : tranche,
             qty: neu,
-            fillPreis: stand.filledAvgPreis,
+            fillPreis: tranche,
             brokerOrderId: stand.id,
             source: 'engine',
             assetClass: classify(d.symbol),
@@ -1887,7 +1913,7 @@ export async function bucheOffeneOrders(uid: string, strategy: Strategy): Promis
             ...(eroeffnend && quelleNach === 'sockel' ? { core: true } : {}),
             ...(eroeffnend
               ? { aufstockung: true, ...(d.side === 'sell' ? { openShort: true } : {}) }
-              : { restStorniert: endzustand, riskExit: 'exit_nachlauf' }),
+              : { restStorniert: endzustand, riskExit: d.riskExit ?? 'exit_nachlauf' }),
             // Rest einer schon teilgebuchten schließenden Order (24.12.) — wie in fillSync.
             ...(!eroeffnend && gebucht > 0 ? { restStorniert: true, restNach: gebucht } : {}),
           },

@@ -259,7 +259,7 @@ describe('Quelltext-Wächter: die Verdrahtung', () => {
     const f = broker.slice(broker.indexOf('export async function bucheOffeneOrders'));
     expect(f).toContain('const neu = stand.filledQty - gebucht;');
     expect(f).toContain("? { aufstockung: true, ...(d.side === 'sell' ? { openShort: true } : {}) }");
-    expect(f).toContain("{ restStorniert: endzustand, riskExit: 'exit_nachlauf' }");
+    expect(f).toContain("{ restStorniert: endzustand, riskExit: d.riskExit ?? 'exit_nachlauf' }");
     // ein eröffnender Rest wird storniert, bevor gebucht wird
     // (seit 23.11. mit EINER Ausnahme: bewusst stehengelassene, ungefüllte Umkehr-Einstiege in ihrer Geduld —
     // gepinnt in umkehrEinstiegStehenLassen.test.ts)
@@ -299,7 +299,10 @@ describe('Quelltext-Wächter: die Verdrahtung', () => {
 
   it('M1/M3: der Nachlauf summiert das Buch je Order, lässt eine gescheiterte Differenz STEHEN und setzt Vermerke nicht zurück', () => {
     const f = broker.slice(broker.indexOf('export async function bucheOffeneOrders'));
-    expect(f).toContain('const gebucht = Math.max(zahl(d.gebuchteMenge), await gebuchteMengeJeOrder(uid, stand.id));');
+    expect(f).toContain('const gebucht = Math.max(zahl(d.gebuchteMenge), buch.menge);');
+    // Nachgebucht wird zum Preis der fehlenden Tranche, mit dem ursprünglichen Ausstiegsgrund.
+    expect(f).toContain('fillPreis: tranche,');
+    expect(f).toContain("riskExit: d.riskExit ?? 'exit_nachlauf'");
     expect(f).not.toContain('await merkeUnbookedFill(');
     expect(f).toContain("NICHT gebucht — ${r.reason ?? 'unbekannt'} (Vermerk bleibt)");
     const m = broker.slice(broker.indexOf('export async function merkeOffeneOrder'), broker.indexOf('export async function bucheOffeneOrders'));

@@ -55,6 +55,7 @@ export interface AccountContribution {
     expectancy?: number | null;
     avgWin?: number | null;
     avgLoss?: number | null;
+    losses?: number;
   };
   exits?: Record<string, ExitBucket> | undefined;
   /**
@@ -341,7 +342,7 @@ export function aggregateTradingHealth(
     const w = c.stats.avgWin;
     const l = c.stats.avgLoss;
     if (typeof w === 'number' && Number.isFinite(w)) grossWin += w * c.stats.wins;
-    if (typeof l === 'number' && Number.isFinite(l)) grossLoss += Math.abs(l) * (n - c.stats.wins);
+    if (typeof l === 'number' && Number.isFinite(l)) grossLoss += Math.abs(l) * (c.stats.losses ?? n - c.stats.wins);
 
     if (c.costs) {
       // Netto wird ABGELEITET, nicht gelesen: `costProfile` liefert Brutto

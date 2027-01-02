@@ -1066,6 +1066,52 @@ describe('K-2 — routeOrder: Storno bei kein_fill, Nachschlag bei duplicate', (
     expect(r.grund).toBe('duplicate_ohne_fill');
   });
 
+  describe('tote AUSSTIEGS-Order ohne Fill', () => {
+    const belegt = { ok: false, status: 422, body: 'client_order_id must be unique' };
+    const tot = (vorMin: number) => ({ body: { id: 'alt', status: 'canceled', filled_qty: '0', filled_avg_price: '0', updated_at: new Date(Date.now() - vorMin * 60_000).toISOString() } });
+    const long = { body: { qty: '3', qty_available: '3', side: 'long' } };
+    const exit = { ...oeffnend, side: 'sell' as const, stornoBeiKeinFill: false, schliessend: true, laufId: 'exit-X-q3' };
+    const gesendet = (f: ReturnType<typeof antwortFolge>): string[] =>
+      (f.mock.calls as unknown as Array<[string, { body?: string }?]>)
+        .flatMap(([, x]) => (x?.body ? [(JSON.parse(x.body) as { client_order_id: string }).client_order_id] : []));
+
+    it('blockiert keinen weiteren Ausstieg: neue Nummer je Tag, gleiche Order', async () => {
+      const f = antwortFolge(belegt, tot(1), long, belegt, tot(6), long,
+        { body: { id: 'neu', status: 'accepted' } },
+        { body: { id: 'neu', status: 'filled', filled_qty: '3', filled_avg_price: '55' } });
+      expect(await routeOrder(verbindung, exit, f, SCHNELL)).toMatchObject({ ausgefuehrt: true, brokerOrderId: 'neu' });
+      const ids = gesendet(f);
+      const tag = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+      expect(ids).toEqual([ids[0], `${ids[0]}-n${tag}-1`, `${ids[0]}-n${tag}-2`]);
+    });
+    it.each([
+      ['der Inhaber hat selbst verkauft (kein Bestand)', { ok: false, status: 404, body: 'position does not exist' }],
+      ['der Broker hält die Gegenseite', { body: { qty: '-3', qty_available: '3', side: 'short' } }],
+      ['der Bestand ist nicht lesbar', { ok: false, status: 500, body: 'x' }],
+    ])('sendet NICHT neu: %s', async (_n, antwort) => {
+      const f = antwortFolge(belegt, tot(1), antwort as never);
+      expect((await routeOrder(verbindung, exit, f, SCHNELL)).ausgefuehrt).toBe(false);
+      expect(gesendet(f)).toHaveLength(1);
+    });
+    it('wartet zwischen den Versuchen, statt jede Minute eine neue Order zu senden', async () => {
+      const f = antwortFolge(belegt, tot(60), long, belegt, tot(2));
+      expect((await routeOrder(verbindung, exit, f, SCHNELL)).grund).toBe('duplicate_ohne_fill');
+      expect(gesendet(f)).toHaveLength(2);
+    });
+  });
+
+  it.each(['replaced', 'pending_cancel', 'suspended'])('… und nie, solange „%s" etwas offen lässt', async (status) => {
+    const f = antwortFolge(
+      { ok: false, status: 422, body: 'client_order_id must be unique' },
+      { body: { id: 'alt1', status, filled_qty: '0', filled_avg_price: '0' } },
+      { body: { qty: '3', qty_available: '3', side: 'long' } },
+      { body: { id: 'neu', status: 'filled', filled_qty: '3', filled_avg_price: '55' } },
+    );
+    const r = await routeOrder(verbindung, { ...oeffnend, side: 'sell', stornoBeiKeinFill: false, schliessend: true }, f, SCHNELL);
+    expect(r.ausgefuehrt).toBe(false);
+    expect((f.mock.calls as unknown as Array<[string, { method?: string }?]>).filter(([, i]) => i?.method === 'POST')).toHaveLength(1);
+  });
+
   it('422 unique, ERÖFFNENDE Ur-Order noch teilgefüllt → Fenster, Rest-Storno, Endstand gebucht (kein CCG-Muster)', async () => {
     const f = antwortFolge(
       { ok: false, status: 422, body: 'client_order_id must be unique' },

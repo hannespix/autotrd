@@ -49,7 +49,7 @@ import {
   type AlpacaFill,
   type AlpacaOrderStand,
 } from '../core/alpacaBroker.js';
-import { executePaperTrade, gebuchtJeOrder, merkeOffeneOrder, merkeUnbookedFill } from '../core/broker.js';
+import { executePaperTrade, gebuchtJeOrder, merkeOffeneOrder, merkeUnbookedFill, tranchenPreis } from '../core/broker.js';
 import { ORDER_ENDZUSTAENDE, brokerVerbindungLesend } from '../core/orderRouting.js';
 import { mayTrade } from '../core/access.js';
 import { clampStrategyRisk } from '../core/rulesTrading.js';
@@ -135,27 +135,7 @@ export function cursorVor(fills: readonly AlpacaFill[], zuerstIso: string, fallb
   return best;
 }
 
-/**
- * Preis der fehlenden Tranche (Nachprüfung 08.10., N1) — pur. Enthält das
- * Fenster genau den fehlenden Teil, gilt sein gewichteter Preis. Sonst die
- * exakte Formel aus dem Order-Durchschnitt: (gesamt × Ø − gebuchter Wert) /
- * fehlt — der Order-Durchschnitt allein mittelte den schon gebuchten Teil ein
- * zweites Mal (5 @ 100 gebucht, 5 @ 110 folgen: Ø 105 ergäbe 102,5 im Buch).
- * Unbrauchbare Zwischenwerte fallen auf den Fensterpreis zurück.
- */
-export function tranchenPreis(
-  fenster: { menge: number; preis: number },
-  gesamt: number,
-  orderAvg: number,
-  schon: number,
-  gebuchtWert: number,
-  fehlt: number,
-): number {
-  if (Math.abs(fenster.menge - fehlt) < 1e-9 || !(orderAvg > 0) || !(fehlt > 0)) return fenster.preis;
-  if (!(schon > 0) || !(gebuchtWert > 0)) return orderAvg;
-  const p = (gesamt * orderAvg - gebuchtWert) / fehlt;
-  return Number.isFinite(p) && p > 0 ? Math.round(p * 10_000) / 10_000 : fenster.preis;
-}
+export { tranchenPreis };
 
 /**
  * Darf ein VERKAUF ohne Buch-Position einen Buch-Short eröffnen? Nur eine
