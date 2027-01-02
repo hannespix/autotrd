@@ -9,7 +9,6 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { DE } from '../src/i18n.js';
 import { join } from 'node:path';
-import { eingabeStueckzahl, MAX_QTY } from '@autotrd/shared';
 
 const dashboard = (): string =>
   readFileSync(join(import.meta.dirname, '..', 'src', 'dashboard.ts'), 'utf8');
@@ -30,58 +29,21 @@ const dashboard = (): string =>
  * Bestätigungstext mit 2,5 Stück durch, und als einziges Ergebnis kam die
  * Server-Absage „qty muss eine ganze Zahl 1–10000 sein".
  */
-describe('Befund A: eine Regel für jede Stückzahl-Eingabe', () => {
-  it('rundet ab — nie auf', () => {
-    // Aufrunden bände mehr Kapital, als der Nutzer eingetippt hat.
-    expect(eingabeStueckzahl('2.7')).toBe(2);
-    expect(eingabeStueckzahl('2.5')).toBe(2);
-    expect(eingabeStueckzahl(2.999)).toBe(2);
-  });
-
-  it('ganze Zahlen bleiben, wie sie sind', () => {
-    expect(eingabeStueckzahl('10')).toBe(10);
-    expect(eingabeStueckzahl(1)).toBe(1);
-  });
-
-  it('unter 1 wird 1 — der Server nimmt nichts Kleineres', () => {
-    expect(eingabeStueckzahl('0')).toBe(1);
-    expect(eingabeStueckzahl('0.4')).toBe(1);
-    expect(eingabeStueckzahl('-5')).toBe(1);
-  });
-
-  it('leere und unsinnige Eingaben ergeben 1', () => {
-    expect(eingabeStueckzahl('')).toBe(1);
-    expect(eingabeStueckzahl('abc')).toBe(1);
-    expect(eingabeStueckzahl(null)).toBe(1);
-    expect(eingabeStueckzahl(undefined)).toBe(1);
-    expect(eingabeStueckzahl(Number.NaN)).toBe(1);
-  });
-
-  it('klemmt auf die Server-Obergrenze', () => {
-    // Sonst schickt die Karte eine Order los, die garantiert abgelehnt wird —
-    // nachdem sie die ganze Vorschau darauf aufgebaut hat. Der „Max"-Knopf
-    // erzeugt bei günstigen Symbolen mühelos fünfstellige Mengen.
-    expect(eingabeStueckzahl('25000')).toBe(MAX_QTY);
-    expect(eingabeStueckzahl(Number.POSITIVE_INFINITY)).toBe(1);
-  });
-
-  it('MAX_QTY ist dieselbe Zahl wie im trade-Callable', () => {
-    const server = readFileSync(
-      join(import.meta.dirname, '..', '..', 'functions', 'src', 'callable', 'trade.ts'),
-      'utf8',
-    );
-    const treffer = /const MAX_QTY = ([\d_]+);/.exec(server);
-    expect(treffer, 'MAX_QTY im Callable nicht gefunden').not.toBeNull();
-    expect(Number(treffer![1]!.replace(/_/g, ''))).toBe(MAX_QTY);
-  });
-
-  it('alle Eingabefelder laufen über dieselbe Funktion', () => {
+describe('Mengen-Eingabe', () => {
+  it('alle Felder lesen die Menge über `handMenge` — Vorschau und Order dieselbe Zahl', () => {
     const text = dashboard();
-    // Keine handgeschriebene Variante mehr neben der gemeinsamen Regel.
     expect(text).not.toMatch(/Math\.max\(1, (Math\.floor\()?Number\(\(\$\('(ot|m)Qty'\)/);
-    // Und sie wird an allen fünf Stellen benutzt (Vorschau, Absenden,
-    // manualTrade, mtRecompute, armOrRun).
-    expect((text.match(/eingabeStueckzahl\(/g) ?? []).length).toBe(5);
+    // Vorschau, Absenden, manualTrade, mtRecompute, armOrRun.
+    expect((text.match(/handMenge\(/g) ?? []).length).toBe(5);
+    expect(text).not.toContain("Number(($('mQty')");
+  });
+  it('Bruchteile sind eintippbar', () => {
+    expect((dashboard().match(/min="0" step="any" inputmode="decimal"/g) ?? []).length).toBe(2);
+  });
+  it('schließende Orders tragen keine Menge — ein leeres Feld hält keinen Ausstieg auf', () => {
+    expect((dashboard().match(/\.\.\.orderArt\(/g) ?? []).length).toBe(2);
+    expect((dashboard().match(/callTrade\(\{/g) ?? []).length).toBe(4);
+    expect((dashboard().match(/callTrade\(\{[^\n]*schliessen: true \}\)/g) ?? []).length).toBe(2);
   });
 });
 
@@ -143,7 +105,7 @@ describe('Befund C: Positionen schließen ohne fremde Stückzahl', () => {
     const bis = text.indexOf('let posAktion', ab);
     const block = text.slice(ab, bis);
     expect(bis).toBeGreaterThan(ab);
-    expect(block).toContain('await callTrade({ symbol, side });');
+    expect(block).toContain('await callTrade({ symbol, side, schliessen: true });');
     expect(block).not.toContain('qty');
   });
 
@@ -151,7 +113,7 @@ describe('Befund C: Positionen schließen ohne fremde Stückzahl', () => {
     // `schliessePositionen` war schon immer richtig — der Einzelfall zieht
     // jetzt nach, statt eine zweite Regel zu führen.
     expect(dashboard()).toContain(
-      "await callTrade({ symbol: sym, side: pos?.side === 'short' ? 'buy' : 'sell' });",
+      "await callTrade({ symbol: sym, side: pos?.side === 'short' ? 'buy' : 'sell', schliessen: true });",
     );
   });
 });

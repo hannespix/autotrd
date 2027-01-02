@@ -10,7 +10,10 @@ import {
   DEFAULT_RISK_PER_TRADE_PCT,
   DEFAULT_STRATEGY,
   EVIDENCE_DEFAULTS,
-  eingabeStueckzahl,
+  handMenge,
+  handkaufCode,
+  handkaufMax,
+  pruefeHandkauf,
   MAX_LEVERAGE,
   MAX_WATCHLIST,
   CORE_PCT_CAP,
@@ -266,7 +269,7 @@ import {
 import { iBtn, initInfoTips } from './infotips.js';
 import { kiEintragZu, kiZeile } from './kiEinordnung.js';
 import { absageText, absageWeitere } from './absageText.js';
-import { kaufVorschau, knopfZustand, maxStueck, schlussVorschau } from './handelsAnsicht.js';
+import { kaufLage, kaufVorschau, knopfZustand, schlussVorschau } from './handelsAnsicht.js';
 import { serverText, setzeSprache, sprachWahl, t, valText } from './i18n.js';
 import { reglerWarnung } from './reglerHinweis.js';
 import { mountLegalFooter } from './legal.js';
@@ -1160,7 +1163,7 @@ function layout(email: string): string {
         </div>
         <label class="lbl">${t('lay.stueckzahl')}</label>
         <div class="row">
-          <input id="mQty" class="inp" type="number" value="1" min="1" style="flex:1">
+          <input id="mQty" class="inp" type="number" value="1" min="0" step="any" inputmode="decimal" style="flex:1">
           <button class="tf-btn" id="mtMax" title="${t('lay.maxStueckzahl')}">Max</button>
         </div>
         <div class="mt-sum">
@@ -1282,7 +1285,7 @@ function layout(email: string): string {
       <div class="fld"><label class="lbl">Symbol</label>
         <input id="otSym" class="inp" autocomplete="off" spellcheck="false"></div>
       <div class="fld"><label class="lbl">Menge</label>
-        <input id="otQty" class="inp" type="number" min="1" value="1"></div>
+        <input id="otQty" class="inp" type="number" min="0" step="any" inputmode="decimal" value="1"></div>
       <div id="otRisk" class="hint" style="margin-top:6px"></div>
       <div id="otAge" class="hint"></div>
       <p id="otErr" class="error" hidden></p>
@@ -6056,7 +6059,7 @@ function openOrderTicket(side: 'buy' | 'sell'): void {
 function updateOrderPreview(): void {
   if (!st) return;
   const sym = ($('otSym') as HTMLInputElement).value.trim().toUpperCase();
-  const qty = eingabeStueckzahl(($('otQty') as HTMLInputElement).value);
+  const qty = handMenge(sym, ($('otQty') as HTMLInputElement).value);
   const risk = $('otRisk');
   const age = $('otAge');
   const q = sym === st.currentSymbol ? st.lastQuote : null;
@@ -6113,12 +6116,13 @@ async function submitOrderTicket(): Promise<void> {
    * verdeckte die zweite. */
   if (btn.disabled) return;
   const sym = ($('otSym') as HTMLInputElement).value.trim().toUpperCase();
-  const qty = eingabeStueckzahl(($('otQty') as HTMLInputElement).value);
+  const qty = handMenge(sym, ($('otQty') as HTMLInputElement).value);
   const err = $('otErr');
   err.hidden = true;
   btn.disabled = true;
   try {
-    await callTrade({ symbol: sym, side: st.orderSide, qty });
+    // Schließende Orders tragen keine Menge — der Server schließt immer alles.
+    await callTrade({ symbol: sym, side: st.orderSide, ...orderArt(sym, st.orderSide, qty) });
     $('orderModal').classList.remove('show');
   } catch (e) {
     err.textContent = e instanceof Error && e.message ? serverText(e) : `${t('mtr.orderFehlgeschlagen')}.`;
@@ -8633,7 +8637,7 @@ async function schliessePositionen(symbole: string[]): Promise<void> {
     try {
       // Long wird verkauft, Short wird eingedeckt — der Broker schließt in
       // beiden Fällen die GANZE Position, eine Menge ist nicht nötig.
-      await callTrade({ symbol: sym, side: pos?.side === 'short' ? 'buy' : 'sell' });
+      await callTrade({ symbol: sym, side: pos?.side === 'short' ? 'buy' : 'sell', schliessen: true });
       ok += 1;
     } catch (e) {
       fehler.push(`${sym}: ${serverText(e)}`);
@@ -11541,7 +11545,7 @@ async function positionSchliessen(symbol: string, side: 'buy' | 'sell'): Promise
   const meldung = $('pMeldung');
   meldung.hidden = true;
   try {
-    const trade = await callTrade({ symbol, side });
+    const trade = await callTrade({ symbol, side, schliessen: true });
     posAktionSetzen(null);
     meldung.textContent = handelsMeldung(symbol, side, trade);
     meldung.hidden = false;
@@ -11599,9 +11603,8 @@ async function manualTrade(symbol: string, side: 'buy' | 'sell'): Promise<void> 
   hint.textContent = t('mtr.sendeOrder');
   mtRecompute();
   try {
-    const qty = eingabeStueckzahl(($('mQty') as HTMLInputElement).value);
-    const schliesst = gehalten(symbol)?.side === 'short';
-    const trade = await callTrade({ symbol, side, ...(side === 'buy' && !schliesst ? { qty } : {}) });
+    const qty = handMenge(symbol, ($('mQty') as HTMLInputElement).value);
+    const trade = await callTrade({ symbol, side, ...orderArt(symbol, side, qty) });
     hint.textContent = handelsMeldung(symbol, side, trade);
   } catch (e) {
     hint.textContent = serverText(e) || t('mtr.orderFehlgeschlagen');
@@ -11630,11 +11633,26 @@ function mtDisarm(): void {
 /** Offene Position — NICHT `posFuerSymbol`: die hängt am Chart-Schalter „Positionen zeigen". */
 const gehalten = (sym: string | null): Position | undefined => st?.positions.find((p) => p.symbol === sym);
 
+/** Schließt die Order etwas Offenes? Dann ohne Menge und mit Schließabsicht — der Server schließt immer alles. */
+function orderArt(sym: string, side: 'buy' | 'sell', qty: number): { qty?: number; schliessen?: boolean } {
+  const p = gehalten(sym);
+  if (p !== undefined && (p.side === 'short') === (side === 'buy')) return { schliessen: true };
+  return side === 'buy' ? { qty } : {};
+}
+
+/** Guthaben, Kontowert und Bestand des gewählten Symbols — wie der Server sie rechnet. */
+function mtLage(): ReturnType<typeof kaufLage> | null {
+  const { sym, price } = mtState;
+  const buch = st?.wallet?.paperBalance;
+  if (!st || sym === null || price === null || !(price > 0) || buch === undefined) return null;
+  return kaufLage(sym, price, buch, st.positions);
+}
+
 /** Summen, Kaufkraft und Knöpfe — dieselben Sätze wie der Server. */
 function mtRecompute(): void {
   const sym = mtState.sym;
   const pos = gehalten(sym);
-  const qty = eingabeStueckzahl(($('mQty') as HTMLInputElement).value);
+  const qty = handMenge(sym ?? '', ($('mQty') as HTMLInputElement).value);
   const price = mtState.price !== null && mtState.price > 0 ? mtState.price : null;
   const balance = st?.wallet?.paperBalance ?? null;
   const kauf = sym !== null && price !== null ? kaufVorschau(sym, qty, price) : null;
@@ -11655,7 +11673,9 @@ function mtRecompute(): void {
       + (v ? ` ${t('px.fuerCa')} ${money(v.betrag)}, ${t('px.ergebnisCa')} ${money(v.ergebnis)}.` : '');
   }
 
-  const k = knopfZustand(pos, kauf, balance, st?.strategy.signals.allowShort === true);
+  const lage = mtLage();
+  const grund = lage !== null && sym !== null && price !== null ? pruefeHandkauf(sym, qty, price, lage) : null;
+  const k = knopfZustand(pos, grund, st?.strategy.signals.allowShort === true);
   const buy = $('mtBuy') as HTMLButtonElement;
   const sell = $('mtSell') as HTMLButtonElement;
   buy.disabled = mtOrderLaeuft || !k.kaufenAn;
@@ -11663,7 +11683,8 @@ function mtRecompute(): void {
   sell.title = k.verkaufenAn ? '' : t('mtr.nichtsZuVerkaufen');
   const warn = $('mtWarn');
   warn.hidden = k.grund === null;
-  warn.textContent = k.grund === 'guthaben' ? t('mtr.guthabenReichtNicht') : '';
+  warn.textContent = k.grund === null ? ''
+    : serverText(k.grund === 'automatik' ? 'srv.handkaufAutomatik' : handkaufCode(k.grund, lage && price ? handkaufMax(sym ?? '', price, lage) : 0));
   if (mtState.arm === null) {
     buy.textContent = t(k.kaufen === 'eindecken' ? 'mtr.shortSchliessen' : 'lay.kaufen');
     sell.textContent = t('lay.verkaufen');
@@ -11756,10 +11777,9 @@ function wireManualTrade(): void {
     mtRecompute();
   });
   $('mtMax').addEventListener('click', () => {
-    const price = mtState.price;
-    const balance = st?.wallet?.paperBalance ?? 0;
-    if (price === null || price <= 0) return;
-    ($('mQty') as HTMLInputElement).value = String(Math.max(1, maxStueck(mtState.sym ?? '', balance, price)));
+    const lage = mtLage();
+    if (lage === null) return;
+    ($('mQty') as HTMLInputElement).value = String(handkaufMax(mtState.sym ?? '', mtState.price ?? 0, lage));
     mtDisarm();
     mtRecompute();
   });
@@ -11772,7 +11792,7 @@ function wireManualTrade(): void {
       return;
     }
     mtDisarm();
-    const qty = eingabeStueckzahl(($('mQty') as HTMLInputElement).value);
+    const qty = handMenge(sym, ($('mQty') as HTMLInputElement).value);
     const pos = gehalten(sym);
     const total = mtState.price !== null ? money(kaufVorschau(sym, qty, mtState.price).gesamt) : '';
     $(side === 'buy' ? 'mtBuy' : 'mtSell').textContent =

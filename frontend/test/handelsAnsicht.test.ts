@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { kaufVorschau, knopfZustand, maxStueck, schlussVorschau } from '../src/handelsAnsicht.js';
+import { kaufLage, kaufVorschau, knopfZustand, schlussVorschau } from '../src/handelsAnsicht.js';
 
 const lies = (f: string): string => readFileSync(join(import.meta.dirname, '..', 'src', f), 'utf8');
 const dashboard = lies('dashboard.ts');
@@ -23,34 +23,34 @@ describe('schlussVorschau — der Server schließt immer die ganze Position', ()
   });
 });
 
-describe('kaufVorschau und maxStueck — Sätze je Klasse', () => {
+describe('kaufVorschau — Sätze je Klasse', () => {
   it('Aktie 0,05 %, Krypto 0,25 % plus Preis-Puffer im schlechtesten Fall', () => {
     expect(kaufVorschau('AAPL', 10, 100)).toMatchObject({ gebuehr: 0.5, gesamt: 1000.5, hoechstens: 1000.5 });
     const k = kaufVorschau('ETH-USD', 10, 1528.63);
     expect(k.gebuehr).toBeCloseTo(38.22, 2);
     expect(k.hoechstens).toBeCloseTo(15401.14, 1);
   });
-  it('„Max" schlägt nie Unbezahlbares vor', () => {
-    expect(maxStueck('BTC-USD', 702, 88_412)).toBe(0);
-    const n = maxStueck('DOGE-USD', 1000, 0.1184);
-    expect(kaufVorschau('DOGE-USD', n, 0.1184).hoechstens).toBeLessThanOrEqual(1000);
-    expect(kaufVorschau('DOGE-USD', n + 1, 0.1184).hoechstens).toBeGreaterThan(1000);
-    expect(maxStueck('AAPL', -50, 100)).toBe(0);
-  });
 });
 
 describe('knopfZustand — was nichts bewirken kann, ist aus', () => {
-  const kauf = kaufVorschau('AAPL', 1, 100);
   it('ohne Position kein Verkaufen, außer Leerverkauf ist erlaubt', () => {
-    expect(knopfZustand(undefined, kauf, 1000, false).verkaufenAn).toBe(false);
-    expect(knopfZustand(undefined, kauf, 1000, true).verkaufenAn).toBe(true);
-    expect(knopfZustand({ side: undefined }, kauf, 1000, false).verkaufenAn).toBe(true);
+    expect(knopfZustand(undefined, null, false).verkaufenAn).toBe(false);
+    expect(knopfZustand(undefined, null, true).verkaufenAn).toBe(true);
+    expect(knopfZustand({}, null, false).verkaufenAn).toBe(true);
   });
   it('offener Short: Kaufen heißt Schließen und geht auch ohne Guthaben', () => {
-    expect(knopfZustand({ side: 'short' }, kauf, 0, false)).toEqual({ kaufen: 'eindecken', kaufenAn: true, verkaufenAn: false, grund: null });
+    expect(knopfZustand({ side: 'short' }, 'guthaben', false)).toEqual({ kaufen: 'eindecken', kaufenAn: true, verkaufenAn: false, grund: null });
   });
-  it('zu wenig Guthaben sperrt den Kauf und nennt den Grund; ein Verkauf bleibt möglich', () => {
-    expect(knopfZustand({ side: undefined }, kauf, 50, false)).toEqual({ kaufen: 'kaufen', kaufenAn: false, verkaufenAn: true, grund: 'guthaben' });
+  it('Guthaben, Größe und Automatik sperren den Kauf mit Grund; ein Verkauf bleibt möglich', () => {
+    expect(knopfZustand({}, 'guthaben', false)).toEqual({ kaufen: 'kaufen', kaufenAn: false, verkaufenAn: true, grund: 'guthaben' });
+    expect(knopfZustand({ core: true }, null, false)).toMatchObject({ kaufenAn: false, verkaufenAn: true, grund: 'automatik' });
+    expect(knopfZustand({ quelle: 'umkehr' }, null, false).grund).toBe('automatik');
+    expect(knopfZustand({ quelle: 'hand' }, null, false).kaufenAn).toBe(true);
+  });
+  it('kaufLage: Bestand und Kontowert zum aktuellen Kurs', () => {
+    const pos = [{ symbol: 'AAPL', qty: 5, avgEntry: 100, openedAt: '' }];
+    expect(kaufLage('AAPL', 120, 1000, pos)).toEqual({ bargeld: 1000, wert: 1600, bestandWert: 600 });
+    expect(kaufLage('MSFT', 400, 1000, pos)).toEqual({ bargeld: 1000, wert: 1500, bestandWert: 0 });
   });
 });
 

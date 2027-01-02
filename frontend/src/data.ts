@@ -1575,6 +1575,8 @@ export async function callTrade(input: {
   symbol: string;
   side: 'buy' | 'sell';
   qty?: number;
+  /** Nur schließen: Ist die Position inzwischen weg, passiert nichts. */
+  schliessen?: boolean;
 }): Promise<HandelsErgebnis | null> {
   const r = await httpsCallable(fns(), 'trade')(input);
   // Der Server liefert den gebuchten Trade zurück — vorher wurde er verworfen,

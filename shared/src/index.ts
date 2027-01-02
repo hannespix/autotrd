@@ -13,6 +13,7 @@ export * from './autotune.js';
 export * from './tuneGrid.js';
 export * from './momentum.js';
 export * from './sockel.js';
+export * from './handkauf.js';
 export * from './classAdvisor.js';
 export * from './uebernahmeSchnitt.js';
 export * from './benchmark.js';

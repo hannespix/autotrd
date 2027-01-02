@@ -915,9 +915,10 @@ export interface TradeRequest {
    * AUSDRÜCKLICHE Aufstockung einer bestehenden Long-Position (Sockel-
    * Nachschub #345, Red-Team-Befund 20.08.): erlaubt dem Buchungspfad das
    * Einmischen in die Position, das seit dem Vorfall 05.08. sonst nur
-   * echten Fills offensteht. Nur der wöchentliche Momentum-/Sockel-Lauf
-   * setzt dieses Flag; Scan und Handeingabe nie — deren Wiederholungskauf-
-   * Schutz bleibt unverändert. Ohne echten Fill zahlt die Aufstockung
+   * echten Fills offensteht. Gesetzt vom wöchentlichen Momentum-/Sockel-
+   * Lauf und (seit 02.01.2027) vom bestätigten Nachkauf von Hand in eine
+   * Buch-Position; der Scan setzt es nie — sein Wiederholungskauf-Schutz
+   * bleibt unverändert. Ohne echten Fill zahlt die Aufstockung
    * strikt aus dem Cash (zu_wenig_cash statt Kredit).
    */
   aufstockung?: boolean;
@@ -2369,8 +2370,8 @@ export async function executePaperTrade(req: TradeRequest, strategy: Strategy): 
          * (Sockel-Nachschub #345; Red-Team-Befund 20.08.: ohne dieses Flag
          * scheiterte jeder Nachschub-Kauf ohne Broker-Verbindung still an
          * genau dieser Zeile — der Schatten führte aus, die echten Konten
-         * nicht). Der 05.08.-Schutz gegen Wiederholungskäufe bleibt: Scan
-         * und Handeingabe setzen das Flag nie. */
+         * nicht). Der 05.08.-Schutz gegen Wiederholungskäufe bleibt: Der
+         * Scan setzt das Flag nie, der Handkauf nur nach Bestätigung. */
         if (!echterFill && req.aufstockung !== true) {
           return { executed: false, reason: 'position_existiert' };
         }
@@ -2389,7 +2390,8 @@ export async function executePaperTrade(req: TradeRequest, strategy: Strategy): 
           return { executed: false, reason: 'zu_wenig_cash' };
         }
         const borrowed = roundCents(Math.max(0, cost - Math.max(0, balance)));
-        const nQty = pos.qty + qty;
+        // Auf 9 Stellen: 0,1 + 0,2 ETH gingen sonst als 0.30000000000000004 an den Broker.
+        const nQty = Math.round((pos.qty + qty) * 1e9) / 1e9;
         const nAvg = Math.round(((pos.qty * pos.avgEntry + qty * eff) / nQty) * 10_000) / 10_000;
         // Sockel (Task 29, Owner 16.10.): nur die Notbremse auf den neuen
         // Mischkurs, KEIN Ziel — sonst schriebe der Nachschub die alten
@@ -2575,7 +2577,8 @@ export async function executePaperTrade(req: TradeRequest, strategy: Strategy): 
       }
       const qty = req.qty;
       const margin = qty * eff;
-      const nQty = pos.qty + qty;
+      // Auf 9 Stellen: 0,1 + 0,2 ETH gingen sonst als 0.30000000000000004 an den Broker.
+        const nQty = Math.round((pos.qty + qty) * 1e9) / 1e9;
       const nAvg = Math.round(((pos.qty * pos.avgEntry + qty * eff) / nQty) * 10_000) / 10_000;
       const risk = resolveRisk(strategy.engine, req.assetClass ?? classify(req.symbol));
       tx.set(posRef, {

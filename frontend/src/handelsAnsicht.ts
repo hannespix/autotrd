@@ -10,6 +10,10 @@ import {
   KRYPTO_LIMIT_PUFFER,
   classify,
   feeRateForClass,
+  kontoWert,
+  positionValue,
+  umkehrBesitz,
+  type HandkaufGrund,
   type Position,
 } from '../../shared/src/index.js';
 
@@ -56,27 +60,30 @@ export function kaufVorschau(symbol: string, menge: number, kurs: number): KaufV
   };
 }
 
-/** Größte ganze Stückzahl, die das Guthaben im schlechtesten Fall deckt — 0, wenn keine. */
-export function maxStueck(symbol: string, guthaben: number, kurs: number): number {
-  if (!(kurs > 0) || !(guthaben > 0)) return 0;
-  return Math.floor(guthaben / kaufVorschau(symbol, 1, kurs).hoechstens);
+/** Lage des Kontos für `pruefeHandkauf`. Der Server nimmt beim Bargeld zusätzlich den Broker-Stand und nennt dann die mögliche Menge. */
+export function kaufLage(
+  symbol: string,
+  kurs: number,
+  buch: number,
+  positionen: readonly Position[],
+): { bargeld: number; wert: number; bestandWert: number } {
+  const p = positionen.find((x) => x.symbol === symbol);
+  return {
+    bargeld: buch,
+    wert: kontoWert(buch, positionen, new Map([[symbol, kurs]])),
+    bestandWert: p ? positionValue(p, kurs) : 0,
+  };
 }
 
-export type KnopfZustand = { kaufen: 'kaufen' | 'eindecken'; kaufenAn: boolean; verkaufenAn: boolean; grund: 'guthaben' | 'nachkauf' | null };
+export type KnopfZustand = { kaufen: 'kaufen' | 'eindecken'; kaufenAn: boolean; verkaufenAn: boolean; grund: HandkaufGrund | 'automatik' | null };
 
 /** Welche Knöpfe etwas bewirken können — bevor jemand bestätigt, nicht danach. */
 export function knopfZustand(
-  p: Pick<Position, 'side'> | undefined,
-  kauf: KaufVorschau | null,
-  guthaben: number | null,
+  p: Pick<Position, 'side' | 'core' | 'quelle'> | undefined,
+  kaufGrund: HandkaufGrund | null,
   leerverkaufErlaubt: boolean,
 ): KnopfZustand {
   if (p?.side === 'short') return { kaufen: 'eindecken', kaufenAn: true, verkaufenAn: false, grund: null };
-  const zuTeuer = kauf !== null && guthaben !== null && kauf.hoechstens > guthaben;
-  return {
-    kaufen: 'kaufen',
-    kaufenAn: !zuTeuer,
-    verkaufenAn: p !== undefined || leerverkaufErlaubt,
-    grund: zuTeuer ? 'guthaben' : null,
-  };
+  const grund = p !== undefined && (p.core === true || umkehrBesitz(p)) ? 'automatik' : kaufGrund;
+  return { kaufen: 'kaufen', kaufenAn: grund === null, verkaufenAn: p !== undefined || leerverkaufErlaubt, grund };
 }

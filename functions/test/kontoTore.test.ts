@@ -137,8 +137,8 @@ describe('Konto-Tore — die Verdrahtung (Quelltext-Wächter)', () => {
   it('trade: Handeingabe läuft geklemmt und durch dieselben Tore', () => {
     expect(trade).toContain('clampStrategyRisk(strategy)');
     // Der Broker bekommt die GEKLEMMTE Strategie — nicht mehr das rohe Profil.
-    expect(trade).toContain('\n    clamped,');
-    expect(trade).not.toContain('\n    strategy,');
+    expect(trade).toContain('\n      clamped,');
+    expect(trade).not.toContain('\n      strategy,');
     expect(trade).toContain('kontoTore(userSnap, clamped');
     expect(trade).toContain('maxOpenPositions(clamped)');
     expect(trade).toContain('offenAktiv >= limit');
