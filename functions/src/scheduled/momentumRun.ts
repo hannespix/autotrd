@@ -83,6 +83,7 @@ import {
 import { EMULATOR_TRIGGER_OPTS } from '../core/appcheck.js';
 import { fetchPositioning } from '../core/positioning.js';
 import { ladeUniversumNamen, ladeUniversumSymbole } from '../core/universumLeser.js';
+import { mitStempel } from '../core/laufStempel.js';
 import { brokerVerbindungLesend } from '../core/orderRouting.js';
 import { boersenOffen, offenMitUhr } from '../core/marktUhr.js';
 
@@ -1353,7 +1354,7 @@ export const momentumRun = onSchedule(
     secrets: ['BROKER_MASTER_KEY'],
   },
   async () => {
-    await runMomentum();
+    await mitStempel('momentumRun', () => runMomentum());
   },
 );
 
@@ -1428,7 +1429,7 @@ export const momentumAusfuehrung = onSchedule(
     secrets: ['BROKER_MASTER_KEY'],
   },
   async () => {
-    await runMomentumAusfuehrung();
+    await mitStempel('momentumAusfuehrung', () => runMomentumAusfuehrung());
   },
 );
 

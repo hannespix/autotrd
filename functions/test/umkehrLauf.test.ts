@@ -14,6 +14,7 @@ vi.mock('firebase-admin/firestore', () => ({ getFirestore: () => ({}), FieldValu
 import type { Position } from '../../shared/src/index.js';
 import { umkehrBesitz } from '../../shared/src/index.js';
 import {
+  offeneAusstiege,
   PLAN_MAX_ALTER_TAGE,
   UMKEHR_AUSGESCHLOSSEN,
   kaufAuftraege,
@@ -435,7 +436,7 @@ describe('Verdrahtung — jede Stelle kennt die Umkehr', () => {
   });
 
   it('Läufe exportiert und beim Deploy angestoßen', () => {
-    expect(index).toContain("export { umkehrAbend, umkehrKrypto, umkehrMorgen } from './scheduled/umkehrLauf.js';");
+    expect(index).toContain("export { umkehrAbend, umkehrKrypto, umkehrMorgen, umkehrNachholung } from './scheduled/umkehrLauf.js';");
     expect(workflow).toContain('momentumrun,umkehrabend,kibericht');
     // 22.10.: Abendlauf scheiterte (code 13 / HTTP 500) ohne lesbare Spur —
     // seine Logs stehen NACH dem Anstoß in jedem Deploy-Log, nie rot.
@@ -511,7 +512,7 @@ describe('Morgen holt einen fehlenden Abendplan nach (21.10.)', () => {
     expect(abend).toContain("const tag = kerzen.get('SPY')?.at(-1)?.date;");
     const abbruch = abend.indexOf('if (!tag) {');
     expect(abbruch).toBeGreaterThan(-1);
-    expect(abend.slice(abbruch, abbruch + 260)).toContain('return { konten: 0, signale: 0, symbole: symbole.length, fehlend };');
+    expect(abend.slice(abbruch, abbruch + 260)).toContain('return { konten: 0, signale: 0, symbole: symbole.length, fehlend, ohneDaten: true };');
     expect(abbruch).toBeLessThan(abend.indexOf('await planRef.set(voll);'));
     expect(abbruch).toBeLessThan(abend.indexOf("await standSchreiben('abend', {"));
   });
@@ -556,3 +557,27 @@ describe('Reserve und Zählung sind im Lauf angeschlossen (20.11.)', () => {
     expect(lauf20).toContain('ohne.ersatz += wahl.ersatz;');
   });
 });
+
+describe('Nachholung der Ausstiege (02.01.2027)', () => {
+  const pos = (extra: object) => ({ symbol: 'X', qty: 1, avgEntry: 10, openedAt: '2027-01-04T15:00:00Z', quelle: 'umkehr', ...extra }) as never;
+  const plan = [{ symbol: 'A' }, { symbol: 'B' }, { symbol: 'C' }, { symbol: 'D' }, { symbol: 'E' }];
+  it('nur noch gehaltene Umkehr-Positionen, nie Sockel, fremde oder nach dem Plan eröffnete', () => {
+    const m = new Map([['A', pos({})], ['B', pos({ core: true })], ['C', pos({ quelle: 'hand' })], ['D', pos({ openedAt: '2027-01-06T14:36:00Z' })]]);
+    expect(offeneAusstiege(plan, m, '2027-01-05T21:45:00Z').map((v) => v.symbol)).toEqual(['A']);
+  });
+  it('die Nachholung kauft nie und jeder Lauf stempelt nach getaner Arbeit', () => {
+    const q = (f: string): string => readFileSync(join(import.meta.dirname, '..', 'src', f), 'utf8');
+    const lauf = q('scheduled/umkehrLauf.ts');
+    expect(lauf).toContain('faellig, [], `umk-${plan.tag}`, now)');
+    for (const [f, n] of [['umkehrLauf', 'umkehrAbend'], ['umkehrLauf', 'umkehrMorgen'], ['umkehrLauf', 'umkehrNachholung'], ['umkehrLauf', 'umkehrKrypto'], ['momentumRun', 'momentumRun'], ['momentumRun', 'momentumAusfuehrung'], ['snapshotEquity', 'snapshotEquity']]) {
+      expect(q(`scheduled/${f}.ts`)).toContain(`await mitStempel('${n}', () => `);
+    }
+    const st = q('core/laufStempel.ts');
+    expect(st.indexOf('await lauf();')).toBeLessThan(st.indexOf("doc('meta/laeufe')"));
+    // Ohne frische Kurse kein Stempel, und nur der Plan von heute wird nachgeholt.
+    expect(st).toContain('?.ohneDaten === true) return;');
+    expect(lauf.match(/ohneDaten: true \};/g)?.length).toBe(2);
+    expect(lauf).toContain("if (plan.ausgefuehrtAm && plan.ausgefuehrtAm !== kerzenTag('stocks_us', now.getTime())) continue;");
+  });
+});
+

@@ -1141,6 +1141,9 @@ export interface HealthDoc {
   symbolsFailed?: number;
   /** Urteil des wachhund-Schedulers (Audit 13.08., K-4a). */
   alarm?: { aktiv?: boolean; grund?: string; text?: string; seit?: string; at?: string };
+  /** Ausgebliebene Tagesläufe bzw. Abgleich Buch gegen Broker (wachhund, 02.01.2027). */
+  laeufe?: { aktiv?: boolean; text?: string; seit?: string };
+  abgleich?: { aktiv?: boolean; text?: string; seit?: string };
   trades?: number;
   entryGate?: Record<string, number>;
   /** Task 19 Teil 2c: Tagesaggregat der Fundamental-Messung (Prüfungen, kein Tor). */

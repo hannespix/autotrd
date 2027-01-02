@@ -63,6 +63,11 @@ const SCHEDULES = [
   // Morgenlauf (05.10.): Sockel-Orders der Broker-Konten in der Handelszeit —
   // um 18:00 wurden sie bei geschlossener Börse sofort wieder storniert.
   { fn: 'momentumAusfuehrung', service: 'momentumausfuehrung', cron: '45 9 * * 1-5', was: 'Sockel-Ausführung (Broker)' },
+  // Kurzfrist-Umkehr: Plan am Abend, Handel zur Eröffnung, gescheiterte Verkäufe 35 min später.
+  { fn: 'umkehrAbend', service: 'umkehrabend', cron: '45 16 * * 1-5', was: 'Umkehr-Abendlauf' },
+  { fn: 'umkehrMorgen', service: 'umkehrmorgen', cron: '35 9 * * 1-5', was: 'Umkehr-Morgenlauf' },
+  { fn: 'umkehrNachholung', service: 'umkehrnachholung', cron: '10 10 * * 1-5', was: 'Umkehr-Nachholung' },
+  { fn: 'umkehrKrypto', service: 'umkehrkrypto', cron: '10 0-14/2 * * *', tz: 'UTC', was: 'Umkehr-Kryptolauf' },
   { fn: 'strukturSuche', service: 'struktursuche', cron: '10 18 * * *', was: 'Struktursuche' },
   // Nach allen Tages-Läufen: Der Bericht kommentiert den FERTIGEN Tagesstand.
   { fn: 'kiBericht', service: 'kibericht', cron: '25 18 * * *', was: 'KI-Lagebericht' },
@@ -165,7 +170,7 @@ if (schedulerOk) {
         body: {
           name: `projects/${project}/locations/${REGION}/jobs/${id}`,
           schedule: s.cron,
-          timeZone: TZ,
+          timeZone: s.tz ?? TZ,
           httpTarget: {
             uri: zielUrl,
             httpMethod: 'POST',
@@ -173,7 +178,7 @@ if (schedulerOk) {
           },
         },
       });
-      console.log(`✓ ${s.was} (${id}): angelegt, state=${neu.state}, schedule="${s.cron}" ${TZ}`);
+      console.log(`✓ ${s.was} (${id}): angelegt, state=${neu.state}, schedule="${s.cron}" ${s.tz ?? TZ}`);
       stehen.push(s.was);
       if (s.service === 'scanmarket') {
         job = neu;

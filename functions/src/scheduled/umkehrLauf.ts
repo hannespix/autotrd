@@ -56,6 +56,7 @@ import {
 import { UMKEHR_KRYPTO_LIMIT_PUFFER, executeTrade, kapitalDeckel, resolveBrokerMode } from '../core/broker.js';
 import { kontoTore, symbolSperreAusVermerk } from '../core/kontoTore.js';
 import { assetStand, brokerVerbindung, verbindungUnlesbar } from '../core/orderRouting.js';
+import { mitStempel } from '../core/laufStempel.js';
 import { heileSchutz } from '../core/schutzStop.js';
 import { mayTrade } from '../core/access.js';
 import { clampStrategyRisk, corePct } from '../core/rulesTrading.js';
@@ -999,7 +1000,7 @@ function toreFuer(k: FirebaseFirestore.QueryDocumentSnapshot, now: Date): { clam
 
 /* ── Abendlauf (Börse) ──────────────────────────────────────────────────── */
 
-export async function runUmkehrAbend(now = new Date()): Promise<{ konten: number; signale: number; symbole: number; fehlend: number }> {
+export async function runUmkehrAbend(now = new Date()): Promise<{ konten: number; signale: number; symbole: number; fehlend: number; ohneDaten?: boolean }> {
   await umstellungEinmal(now).catch((err: unknown) => logger.warn('Umkehr-Umstellung gescheitert', err));
   const konten = await umkehrKonten();
   const boerse = (s: string): boolean => !istKrypto(s);
@@ -1025,7 +1026,7 @@ export async function runUmkehrAbend(now = new Date()): Promise<{ konten: number
    * vorhandene Plan bleibt älter, der Morgen holt ihn nach. */
   if (!tag) {
     logger.warn('Umkehr-Abendlauf: keine SPY-Kerze — Kerzentag unbekannt, kein Plan geschrieben');
-    return { konten: 0, signale: 0, symbole: symbole.length, fehlend };
+    return { konten: 0, signale: 0, symbole: symbole.length, fehlend, ohneDaten: true };
   }
 
   let geplant = 0;
@@ -1194,9 +1195,60 @@ export async function runUmkehrMorgen(now = new Date()): Promise<{ konten: numbe
   return { konten: bearbeitet, kaeufe, verkaeufe };
 }
 
+/**
+ * Welche Ausstiege des Morgenplans sind noch offen (pur)? Nur Umkehr-
+ * Positionen, und keine, die erst nach dem Plan eröffnet wurde — die gehört
+ * einem neuen Signal.
+ */
+export function offeneAusstiege<T extends { symbol: string }>(
+  verkaufen: readonly T[],
+  positionen: ReadonlyMap<string, Position>,
+  planErstelltAt: string,
+): T[] {
+  return verkaufen.filter((v) => {
+    const p = positionen.get(v.symbol);
+    return p !== undefined && umkehrBesitz(p) && !(Date.parse(p.openedAt) > Date.parse(planErstelltAt));
+  });
+}
+
+/**
+ * Ausstiege nachholen (02.01.2027): Scheitert ein Verkauf um 09:35 ET (Stop
+ * noch nicht storniert, kein Kurs, Broker weg), kam der nächste Versuch erst
+ * am folgenden Morgen — und nur, wenn das Signal dann noch anlag. Der
+ * Kryptolauf holt Ausstiege seit 10.11. nach, hier dasselbe für die Börse.
+ * NUR Verkäufe: Käufe gehören zur Eröffnung, nicht 35 Minuten dahinter. Die
+ * Order-Kennung eines Ausstiegs hängt an der Position, eine Wiederholung
+ * verkauft also nie doppelt.
+ */
+export async function runUmkehrNachholung(now = new Date()): Promise<{ offen: number; verkaeufe: number }> {
+  if ((await boersenOffen(now.getTime())) === false) return { offen: 0, verkaeufe: 0 };
+  let offen = 0;
+  let verkaeufe = 0;
+  for (const k of await umkehrKonten()) {
+    try {
+      const plan = (await k.ref.collection('meta').doc('umkehrPlan').get()).data() as UmkehrPlan | undefined;
+      if (!planFrisch(plan, now) || plan.verkaufen.length === 0) continue;
+      // Nur der Plan von HEUTE: Fiel der Abendlauf aus, läge hier noch der
+      // schon gehandelte von gestern — dessen Signal gilt nicht mehr.
+      if (plan.ausgefuehrtAm && plan.ausgefuehrtAm !== kerzenTag('stocks_us', now.getTime())) continue;
+      const tore = toreFuer(k, now);
+      if (tore.handel) continue;
+      const ps = await k.ref.collection('positions').get();
+      const faellig = offeneAusstiege(plan.verkaufen, new Map(ps.docs.map((d) => [d.id, d.data() as Position])), plan.erstelltAt);
+      if (faellig.length === 0) continue;
+      offen += faellig.length;
+      verkaeufe += (await fuehreAus(k, tore.clamped, tore.einstieg, faellig, [], `umk-${plan.tag}`, now)).verkaeufe;
+    } catch (err) {
+      logger.warn(`Umkehr-Nachholung: Konto ${k.id} übersprungen`, err);
+    }
+  }
+  if (offen > 0) logger.info(`Umkehr-Nachholung: ${verkaeufe} von ${offen} offenen Ausstiegen ausgeführt`);
+  return { offen, verkaeufe };
+}
+
 /* ── Kryptolauf (täglich, direkt nach Schluss der UTC-Kerze) ─────────────── */
 
-export async function runUmkehrKrypto(now = new Date()): Promise<{ konten: number; signale: number; kaeufe: number; verkaeufe: number }> {
+export async function runUmkehrKrypto(now = new Date()): Promise<{ konten: number; signale: number; kaeufe: number; verkaeufe: number; ohneDaten?: boolean }> {
   const db = getFirestore();
   const konten = await umkehrKonten();
   const krypto = (s: string): boolean => istKrypto(s);
@@ -1217,7 +1269,7 @@ export async function runUmkehrKrypto(now = new Date()): Promise<{ konten: numbe
     const soll = kerzenTag('crypto', now.getTime() - 86_400_000);
     logger.info(`Umkehr-Kryptolauf: jüngste Kerze ${tag || 'fehlt'} statt ${soll} — kein Handel, nächster Versuch`);
     await standSchreiben('krypto', { at: now.toISOString(), tag, soll, veraltet: true });
-    return { konten: 0, signale: 0, kaeufe: 0, verkaeufe: 0 };
+    return { konten: 0, signale: 0, kaeufe: 0, verkaeufe: 0, ohneDaten: true };
   }
 
   let kaeufe = 0;
@@ -1323,14 +1375,22 @@ export async function runUmkehrKrypto(now = new Date()): Promise<{ konten: numbe
 export const umkehrAbend = onSchedule(
   { schedule: '45 16 * * 1-5', timeZone: 'America/New_York', retryCount: 0, timeoutSeconds: 540, memory: '1GiB', secrets: ['BROKER_MASTER_KEY'] },
   async () => {
-    await runUmkehrAbend();
+    await mitStempel('umkehrAbend', () => runUmkehrAbend());
   },
 );
 
 export const umkehrMorgen = onSchedule(
   { schedule: '35 9 * * 1-5', timeZone: 'America/New_York', retryCount: 0, timeoutSeconds: 540, memory: '1GiB', secrets: ['BROKER_MASTER_KEY'] },
   async () => {
-    await runUmkehrMorgen();
+    await mitStempel('umkehrMorgen', () => runUmkehrMorgen());
+  },
+);
+
+/** Zweite Gelegenheit für Ausstiege, 35 Minuten nach dem Morgenlauf. */
+export const umkehrNachholung = onSchedule(
+  { schedule: '10 10 * * 1-5', timeZone: 'America/New_York', retryCount: 0, timeoutSeconds: 540, memory: '512MiB', secrets: ['BROKER_MASTER_KEY'] },
+  async () => {
+    await mitStempel('umkehrNachholung', () => runUmkehrNachholung());
   },
 );
 
@@ -1340,6 +1400,6 @@ export const umkehrKrypto = onSchedule(
   // Gehandelt wird beim ersten frischen Versuch, je UTC-Tag nur einmal.
   { schedule: '10 0-14/2 * * *', timeZone: 'UTC', retryCount: 0, timeoutSeconds: 540, memory: '512MiB', secrets: ['BROKER_MASTER_KEY'] },
   async () => {
-    await runUmkehrKrypto();
+    await mitStempel('umkehrKrypto', () => runUmkehrKrypto());
   },
 );

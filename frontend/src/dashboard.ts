@@ -84,6 +84,7 @@ import {
   positionLage,
   waehleKurve,
   erklaerungsTeile,
+  ABGLEICH_SPERRE_MAX_MIN,
   bewerteHerzschlag,
   type KurvenWahl,
   benchmarkKurve,
@@ -6983,6 +6984,11 @@ function renderEngineWhy(): void {
     // Server-Alarm ohne frisches Client-Urteil: der Wächter sieht etwas,
     // das der Client nicht sieht (z. B. Kursquelle) — anzeigen, nicht raten.
     ampel.append(whyChip(`⚠ ${h.alarm.text ?? t('ew.waechterAlarm')}`, 'var(--rd)'));
+  }
+  if (h.laeufe?.aktiv) ampel.append(whyChip(`⚠ ${h.laeufe.text ?? t('ew.waechterAlarm')}`, 'var(--rd)'));
+  // Kurze Abweichungen bucht der nächste Scan von selbst weg — erst ab einer Stunde zeigen.
+  if (h.abgleich?.aktiv && Date.now() - Date.parse(h.abgleich.seit ?? '') >= ABGLEICH_SPERRE_MAX_MIN * 60_000) {
+    ampel.append(whyChip(`⚠ ${h.abgleich.text ?? t('ew.waechterAlarm')}`, 'var(--yl,#d9a441)'));
   }
   const r = REGIME_TEXT[h.regime?.state ?? ''] ?? { t: t('ew.unbekannt'), c: 'var(--t3)' };
   const vix = typeof h.regime?.vix === 'number' ? ` · VIX ${h.regime.vix.toFixed(1)}` : '';

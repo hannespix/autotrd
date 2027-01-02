@@ -586,6 +586,8 @@ export interface BrokerStats {
    * ohne den Code zu lesen).
    */
   fremdbestand: number;
+  /** Davon mit einem Leerverkauf, den das Buch gar nicht kennt — den sichert niemand ab. */
+  shortOhneBuch: number;
   /** Broker nicht erreichbar — sperrt NICHT, wird aber gezählt. */
   fehler: number;
 }
@@ -677,6 +679,7 @@ async function executeUserTrades(
     drift: 0,
     fehlbestand: 0,
     fremdbestand: 0,
+    shortOhneBuch: 0,
     fehler: 0,
   };
   // Ein abgelehnter Einstieg ist ein Nicht-Ereignis und damit unsichtbar.
@@ -1188,6 +1191,7 @@ async function executeUserTrades(
           // Konten sind betroffen", nicht „wie viele Symbole insgesamt".
           if (abgleichBefund.fehlbestand > 0) broker.fehlbestand += 1;
           if (abgleichBefund.fremdbestand > 0) broker.fremdbestand += 1;
+          if (abgleichBefund.abweichungen.some((a) => a.eigeneMenge === 0 && a.brokerMenge < 0)) broker.shortOhneBuch += 1;
         } else broker.fehler += 1;
       }
       if (abgleichBefund.sperre) gate.abgleich_drift += 1;
