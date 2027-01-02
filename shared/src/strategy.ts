@@ -810,6 +810,13 @@ export const PAPER_COMMISSION_PCT = 0.001;
 export const PAPER_SLIPPAGE_BPS = 5;
 export const PAPER_FEE_RATE = PAPER_COMMISSION_PCT + PAPER_SLIPPAGE_BPS / 10_000;
 
+/**
+ * Puffer des Grenzpreises für Krypto-Käufe, die JETZT ausgeführt werden
+ * sollen (Kurzfrist-Umkehr 27.10., Handkauf 02.01.). Hier und nicht nur im
+ * Broker, weil „Max" im Trade-Fenster ihn mit einrechnen muss.
+ */
+export const KRYPTO_LIMIT_PUFFER = 0.005;
+
 /** Effektiver Ausführungspreis der Paper-Strecke (Kommission + Slippage). */
 export function paperEffectivePrice(price: number, side: 'buy' | 'sell'): number {
   return side === 'buy' ? price * (1 + PAPER_FEE_RATE) : price * (1 - PAPER_FEE_RATE);
@@ -917,7 +924,7 @@ export const CLASS_MAKER_FEE_RATE: Record<string, number> = {
   // Alpaca Krypto Tier 1: Maker 0,15 %. Nur hier eingetragen, weil nur hier
   // der Einstieg tatsächlich als Limit-Order läuft — ein Satz für eine
   // Order-Art, die es nicht gibt, wäre eine geschenkte Kostensenkung.
-  // ACHTUNG (27.10.): Umkehr-Krypto-Einstiege laufen sofort ausführbar,
+  // ACHTUNG (27.10.): Krypto-Einstiege der Umkehr und von Hand laufen sofort ausführbar,
   // also als TAKER (kryptoEinstiegsLimit). Wer Umkehr-Kosten mit diesem
   // Satz rechnet, rechnet sie schön — dafür feeRateForClass nehmen.
   crypto: 0.0015,

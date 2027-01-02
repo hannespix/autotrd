@@ -1430,6 +1430,39 @@ describe('serverText — Server-Fehlercodes auflösen (Task #145)', () => {
     expect(serverText(new Error('srv.resetBestaetigen|RESET'))).toContain('RESET');
   });
 
+  it('nicht ausgeführte Trades nennen den Grund in Klartext, nicht den Maschinen-Code (Owner 02.01.)', () => {
+    const text = serverText(new Error('srv.nichtAusgefuehrt|broker_kein_fill'));
+    expect(text).toBe(`Nicht ausgeführt: ${DE['grund.broker_kein_fill']}`);
+    expect(text).not.toContain('broker_kein_fill');
+    // Unbekannter Grund bleibt lesbar stehen, statt zu verschwinden.
+    expect(serverText(new Error('srv.nichtAusgefuehrt|neuer_grund'))).toBe('Nicht ausgeführt: neuer_grund');
+  });
+
+  it('jeder feste Ablehnungsgrund der Order-Kette hat einen Text in beiden Sprachen', () => {
+    const lies = (f: string): string =>
+      readFileSync(join(import.meta.dirname, '..', '..', 'functions', 'src', 'core', f), 'utf8');
+    const broker = lies('broker.ts');
+    const routing = lies('orderRouting.ts');
+    const gruende = new Set<string>();
+    for (const m of broker.matchAll(/executed: false, reason: '(\w+)'/g)) gruende.add(m[1]!);
+    for (const m of routing.matchAll(/ausgefuehrt: false, grund: '(\w+)'/g)) gruende.add(`broker_${m[1]!}`);
+    for (const m of routing.matchAll(/ok: false, grund: '(\w+)'/g)) gruende.add(m[1]!);
+    // Interne Zustände, die ein Hand-Trade im UI nicht erreicht bzw. die der
+    // Nutzer nicht deuten kann — sie bleiben bewusst als Code stehen.
+    for (const g of ['kein_profil', 'broker_menge_null', 'broker_keine_order_id']) gruende.delete(g);
+    expect(gruende.size).toBeGreaterThanOrEqual(12);
+    expect([...gruende].filter((g) => !(`grund.${g}` in DE) || !(`grund.${g}` in EN))).toEqual([]);
+  });
+
+  it('das Trade-Fenster übersetzt Ablehnungen und „Max" rechnet den Krypto-Puffer ein', () => {
+    // Der Wächter darunter sucht `e.message` — der Cast `(e as …).message`
+    // ging an ihm vorbei, deshalb stand hier monatelang der rohe Code.
+    expect(dashboard).not.toMatch(/\(e as (?:Error|\{ message\?: string \})\)\??\.message/);
+    expect(dashboard).toContain('balance / (price * (1 + puffer) * (1 + feeRateForClass(klasse)))');
+    // Eine Order zur Zeit — der Kauf wartet bis zu ~12 s auf den Fill.
+    expect(dashboard).toContain('if (knoepfe.some((b) => b.disabled)) return;');
+  });
+
   it('reicht Unbekanntes wortwörtlich durch — nie eine leere Meldung', () => {
     /* Der Vertrag, an dem alte Clients und Tranche-2-Meldungen hängen:
      * Firebase-eigene Fehler, dynamische Templates und ein Code, den das
