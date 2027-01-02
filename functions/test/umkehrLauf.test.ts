@@ -358,7 +358,7 @@ describe('Verdrahtung — jede Stelle kennt die Umkehr', () => {
   it('Scan: blendet Umkehr-Positionen aus und eröffnet im Umkehr-Modus nichts (Schattenbuch misst weiter)', () => {
     expect(scan).toContain('const fremdGefuehrt = (p: Position): boolean => p.core === true || umkehrBesitz(p);');
     expect(scan).toContain(".filter(([, p]) => !fremdGefuehrt(p)),");
-    expect(scan).toContain("if (echtesBuch && strategy.engine.mode === 'umkehr') return 'umkehr_modus';");
+    expect(scan).toContain("if (echtesBuch && (strategy.engine.mode === 'umkehr' || KONFLUENZ_NUR_MESSUNG)) return 'umkehr_modus';");
     expect(scan).toContain("if (grund === 'umkehr_modus') return;");
   });
 

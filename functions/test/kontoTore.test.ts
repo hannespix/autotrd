@@ -124,8 +124,11 @@ describe('Konto-Tore — die Verdrahtung (Quelltext-Wächter)', () => {
     // Seit dem Nachschub (20.08.) trägt das Limit die Aufstockungs-Ausnahme:
     // Ein Nachkauf einer BESTEHENDEN Position öffnet nichts und zählt
     // deshalb nicht — Neueröffnungen bleiben hart gedeckelt.
-    expect(momentum.match(/if \(tore\.einstieg\) continue;/g)?.length).toBe(2);
-    expect(momentum.match(/if \(!aufstockung && offenZahl >= posLimit\) continue;/g)?.length).toBe(2);
+    expect(momentum.match(/if \(tore\.einstieg\) continue;/g)?.length).toBe(1);
+    // Der Sockel prüft sie (samt Symbol-Sperre) VOR dem ersten Verkauf.
+    expect(momentum).toContain("sockelHindernis(ziel, alle, arbeitend, userDoc.get('risk.abgleich'), tore.einstieg, now)");
+    // Der Sockel (seit 02.01.2027 EIN Fonds) kennt kein Positionslimit mehr.
+    expect(momentum.match(/if \(!aufstockung && offenZahl >= posLimit\) continue;/g)?.length).toBe(1);
     // Ein Tor VERSCHIEBT das Rebalancing, es streicht es nicht: Der
     // lastRebalance-Stempel bleibt bei gesperrten Käufen stehen.
     expect(momentum.match(/einstiegGesperrt: tore\.einstieg/g)?.length).toBe(2);

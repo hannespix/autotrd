@@ -58,7 +58,10 @@ describe('Quelltext-Wächter: reine Messung, kein Tor', () => {
   it('die Messung ändert weder Menge noch Ablauf: kein return, kein Wurf nach außen, kein Zugriff auf qty', () => {
     const f = broker.slice(broker.indexOf('export async function executeTrade'));
     const von = f.indexOf('if (schliesst && position?.broker === true) {');
-    const block = f.slice(von, f.indexOf('const routing = await routeOrder(verbindung, {'));
+    // Danach kommt der Nachkauf-Zweig (nur eröffnend) — er gehört nicht zur Messung.
+    const bis = f.indexOf('/* Aufstockung einer Broker-Position');
+    expect(bis).toBeGreaterThan(von);
+    const block = f.slice(von, bis);
     expect(block).not.toMatch(/\breturn\b/);
     expect(block).not.toContain('qty =');
     expect(block).not.toContain('throw');

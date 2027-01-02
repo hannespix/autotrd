@@ -320,11 +320,17 @@ describe('umkehrSchutzPruefbar: welche Positionen die Schutz-Runde anfasst', () 
     expect(umkehrSchutzPruefbar(p, 40, 'etf_sectors')).toBe(false);
   });
 
-  it('ohne Kurs, Papier, Short, Sockel, fremder Besitzer → nein', () => {
+  it('Sockel am Broker → ja, mit SEINER Notbremse (−25 %)', () => {
+    const s = { ...(p as object), core: true, quelle: undefined } as never;
+    expect(umkehrSchutzPruefbar(s, 51, 'etf_sectors')).toBe(true);
+    expect(umkehrSchutzPruefbar(s, 40, 'etf_sectors')).toBe(true); // 37,5 × 1,03 = 38,6
+    expect(umkehrSchutzPruefbar(s, 38, 'etf_sectors')).toBe(false);
+  });
+
+  it('ohne Kurs, Papier, Short, fremder Besitzer → nein', () => {
     expect(umkehrSchutzPruefbar(p, null, 'etf_sectors')).toBe(false);
     expect(umkehrSchutzPruefbar({ ...(p as object), broker: false } as never, 51, 'etf_sectors')).toBe(false);
     expect(umkehrSchutzPruefbar({ ...(p as object), side: 'short' } as never, 51, 'etf_sectors')).toBe(false);
-    expect(umkehrSchutzPruefbar({ ...(p as object), core: true } as never, 51, 'etf_sectors')).toBe(false);
     expect(umkehrSchutzPruefbar({ ...(p as object), quelle: 'scan' } as never, 51, 'etf_sectors')).toBe(false);
     expect(umkehrSchutzPruefbar({ ...(p as object), qty: 0 } as never, 51, 'etf_sectors')).toBe(false);
   });

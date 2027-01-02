@@ -45,7 +45,7 @@ describe('Quelltext-Wächter', () => {
 
   it('beide Rebalancing-Schleifen fragen rebalanceJetzt UND rebalanceErledigt nach VERSUCHEN', () => {
     expect(quelle.match(/if \(!rebalanceJetzt\(hatBroker, aktienOffen\)\) \{/g)?.length).toBe(2);
-    expect(quelle.match(/\} else if \(!verkaufWarten && rebalanceErledigt\(versucht, ausgefuehrt\)\) \{/g)?.length).toBe(2);
+    expect(quelle.match(/if \(!verkaufWarten && (?:kaufOffen === 0 && )?rebalanceErledigt\(versucht, ausgefuehrt\)\) \{/g)?.length).toBe(2);
     expect(quelle.match(/versucht \+= 1;/g)?.length).toBe(4);
   });
 
@@ -53,16 +53,16 @@ describe('Quelltext-Wächter', () => {
     expect(quelle).toContain("schedule: '0 18 * * *',");
     expect(quelle).toContain("schedule: '45 9 * * 1-5',");
     expect(quelle.match(/if \(nurBroker && !hatBroker\) continue;/g)?.length).toBe(2);
-    expect(quelle).toContain('await rebalanceMomentumUsers(ziel, preise, now, true);');
-    expect(quelle).toContain('await rebalanceCoreSleeve(ziel, preise, now, true);');
+    expect(quelle).toContain('await rebalanceMomentumUsers(rangliste, preise, now, true)');
+    expect(quelle).toContain('await rebalanceCoreSleeve(SOCKEL_ZIEL, preise, now, true);');
     const index = lies('functions', 'src', 'index.ts');
     expect(index).toContain('momentumAusfuehrung');
   });
 
-  it('bei fehlenden Qualitätsdaten setzt JEDES Rebalancing aus — und das Ziel des Morgenlaufs bleibt stehen', () => {
+  it('bei fehlenden Qualitätsdaten setzt jedes RANGLISTEN-Rebalancing aus (der Sockel braucht keine) — und das Ziel des Morgenlaufs bleibt stehen', () => {
     expect(quelle).toContain('const faellig = !aussetzen && istRebalanceFaellig(book.lastRebalance, now);');
     expect(quelle).toContain('const echte = aussetzen ? { konten: 0, orders: 0 } : await rebalanceMomentumUsers(ziel, preise, now);');
-    expect(quelle).toContain('const sockel = aussetzen ? { konten: 0, orders: 0 } : await rebalanceCoreSleeve(ziel, preise, now);');
+    expect(quelle).toContain('const sockel = await rebalanceCoreSleeve(SOCKEL_ZIEL, preise, now);');
     expect(quelle).toContain('...(aussetzen ? {} : { zielGewichte: ziel, zielAt: now.toISOString() }),');
   });
 
@@ -92,7 +92,8 @@ describe('Quelltext-Wächter', () => {
 describe('Morgenlauf — Nachprüfung 05.10.', () => {
   const quelle = lies('functions', 'src', 'scheduled', 'momentumRun.ts');
   it('setzt aus, wenn der Abendlauf aussetzte, und wenn ein Ziel-Kurs fehlt', () => {
-    expect(quelle).toContain("if (doc.get('ausgesetzt') === true) {");
-    expect(quelle).toContain("return { konten: 0, orders: 0, grund: 'kurse_fehlen' };");
+    expect(quelle).toContain("doc.get('ausgesetzt') === true ? 'ausgesetzt' : null;");
+    expect(quelle).toContain("fehlend.length > 0 ? 'kurse_fehlen' : null");
+    expect(quelle).toContain('const echte = grund === null ? await rebalanceMomentumUsers(');
   });
 });

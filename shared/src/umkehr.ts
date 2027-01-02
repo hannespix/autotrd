@@ -157,11 +157,18 @@ export function umkehrNotbremseLevel(avgEntry: number, p: UmkehrParameter = UMKE
   return avgEntry * (1 - p.notbremsePct / 100);
 }
 
-/** Zielwert je Position: aktives Kapital (nach Sockel) geteilt durch die Plätze. */
+/**
+ * Höchstanteil der Umkehr am Konto (Owner 02.01.2027). Ihr Effekt ist echt,
+ * aber klein und seit 2009 nicht besser als der Index — sie ergänzt den
+ * Sockel, sie ersetzt ihn nicht. Gilt auch für Konten ohne Sockel.
+ */
+export const UMKEHR_MAX_ANTEIL_PCT = 40;
+
+/** Zielwert je Position: aktives Kapital (nach Sockel, gedeckelt) geteilt durch die Plätze. */
 export function umkehrPositionsWert(equity: number, corePct: number, p: UmkehrParameter = UMKEHR): number {
   if (!(equity > 0)) return 0;
   const sockel = Number.isFinite(corePct) ? Math.min(Math.max(corePct, 0), 100) : 0;
-  return (equity * (1 - sockel / 100)) / p.maxPositionen;
+  return (equity * Math.min(100 - sockel, UMKEHR_MAX_ANTEIL_PCT)) / 100 / p.maxPositionen;
 }
 
 /**

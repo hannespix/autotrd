@@ -36,6 +36,8 @@ import {
   MOMENTUM_DEFAULTS,
   MOMENTUM_QUALITAET_FENSTER,
   MOMENTUM_TOP_N,
+  SOCKEL_ZIEL,
+  SOCKEL_ZIEL_VERSION,
   filtereRangliste,
   medianDollarUmsatz,
   qualitaetsMangel,
@@ -65,7 +67,7 @@ import {
   bucketKey,
   positioningSummary,
 } from '../../../shared/src/index.js';
-import { executeTrade, offeneEinstiegsSymbole, resolveBrokerMode } from '../core/broker.js';
+import { executeTrade, kapitalDeckel, offeneEinstiegsSymbole, resolveBrokerMode } from '../core/broker.js';
 import { kontoTore, symbolSperreAusVermerk } from '../core/kontoTore.js';
 import { mayTrade } from '../core/access.js';
 import { clampStrategyRisk, corePct, maxOpenPositions } from '../core/rulesTrading.js';
@@ -545,8 +547,10 @@ export async function runMomentum(now = new Date()): Promise<MomentumRunResult> 
 
   // ── 5. Echte Wallets im Momentum-Modus ────────────────────────────────────
   const echte = aussetzen ? { konten: 0, orders: 0 } : await rebalanceMomentumUsers(ziel, preise, now);
-  // ── 5b. Sockel-Hülle der Konfluenz-Wallets (Kern-Satellit, 04.08.) ────────
-  const sockel = aussetzen ? { konten: 0, orders: 0 } : await rebalanceCoreSleeve(ziel, preise, now);
+  // ── 5b. Sockel aller übrigen Wallets ──────────────────────────────────────
+  // Seit 02.01.2027 der S&P-500-Fonds, unabhängig von Rangliste, Marktfilter
+  // und Qualitätsdaten (`shared/src/sockel.ts`).
+  const sockel = await rebalanceCoreSleeve(SOCKEL_ZIEL, preise, now);
   // ── 5c. Positionierungs-Messung (Schatten, 04.08.) ────────────────────────
   // Hier und nicht im 5-Minuten-Scan: Positionierung ändert sich nicht im
   // Minutentakt sinnvoll, und der tägliche Rhythmus liefert nebenbei den
@@ -635,6 +639,41 @@ export async function runMomentum(now = new Date()): Promise<MomentumRunResult> 
     echteOrders: echte.orders,
   };
 }
+
+/**
+ * Was den Kauf des Sockel-Fonds heute verhindert — VOR dem ersten Verkauf
+ * geprüft (Red-Team 02.01.2027, M3). Ohne diese Prüfung verkaufte der Lauf
+ * erst alles und stellte dann fest, dass er nicht kaufen darf: 60 % des
+ * Kontos in Bargeld, bei einer Handposition im selben Fonds für immer. Ein
+ * vertagter Zieltausch ist kein verhinderter Ausstieg — Stops und Notbremse
+ * der alten Titel laufen weiter.
+ */
+export function sockelHindernis(
+  ziel: readonly TargetPosition[],
+  positionen: ReadonlyMap<string, Pick<Position, 'core' | 'side'>>,
+  arbeitend: ReadonlySet<string>,
+  vermerk: unknown,
+  einstiegSperre: string | null,
+  now: Date,
+): string | null {
+  if (einstiegSperre !== null) return einstiegSperre;
+  for (const { symbol } of ziel) {
+    const p = positionen.get(symbol);
+    if (p !== undefined && (p.core !== true || p.side === 'short')) return `${symbol}_anderweitig_gehalten`;
+    if (arbeitend.has(symbol)) return `${symbol}_order_laeuft`;
+    if (symbolSperreAusVermerk(vermerk, symbol, now)) return `${symbol}_abgleich`;
+  }
+  return null;
+}
+
+/**
+ * Nachkauf-Schwelle des Sockels. Das Band der Rangliste (25 %) war für acht
+ * Titel gedacht; bei EINEM Fonds ließe es bis zu 15 % des Kontos brach liegen.
+ */
+export const SOCKEL_NACHSCHUB_TOLERANZ = 0.05;
+
+/** Vom freien Bargeld höchstens dieser Anteil — Luft für Kursbewegung und Gebühr. */
+export const SOCKEL_BARGELD_ANTEIL = 0.99;
 
 /** So lange bleibt ein Rebalancing fällig, dessen Verkäufe nicht gehen konnten. */
 export const VERKAUF_OFFEN_MAX_TAGE = 3;
@@ -951,11 +990,11 @@ async function rebalanceMomentumUsers(
  *     aktive Engine hält, rührt diese Funktion nicht an; sonst verkaufte
  *     der Sockel Positionen, für die er nie bezahlt hat.
  *  3. **Dieselben Tore wie überall**: Paper-Modus, Freischaltung,
- *     Risiko-Hülle, Wochen-Takt. Bei geschlossenem Marktfilter (SMA200)
- *     ist das Ziel leer und der Sockel geht in Cash.
+ *     Risiko-Hülle, Wochen-Takt. Seit 02.01.2027 ohne Marktfilter: Das Ziel
+ *     ist der S&P-500-Fonds, dauerhaft (`shared/src/sockel.ts`).
  */
-async function rebalanceCoreSleeve(
-  ziel: TargetPosition[],
+export async function rebalanceCoreSleeve(
+  ziel: readonly TargetPosition[],
   preise: ReadonlyMap<string, number>,
   now: Date,
   /** Morgenlauf: nur Konten MIT Broker (die ohne erledigt der Abendlauf). */
@@ -973,6 +1012,14 @@ async function rebalanceCoreSleeve(
 
   let konten = 0;
   let orderSumme = 0;
+
+  /* Ohne Kurs des Ziels wird NICHTS umgeschichtet (Prüfbefund 05.10.): Die
+   * Verkäufe liefen sonst, der Kauf nicht, und das Konto stünde in Bargeld. */
+  const ohneKurs = ziel.filter((z) => !((preise.get(z.symbol) ?? 0) > 0)).map((z) => z.symbol);
+  if (ohneKurs.length > 0) {
+    logger.warn(`Sockel-Rebalancing: kein Kurs für ${ohneKurs.join(', ')} — heute keine Umschichtung`);
+    return { konten, orders: orderSumme };
+  }
 
   for (const userDoc of users.docs) {
     try {
@@ -1034,8 +1081,11 @@ async function rebalanceCoreSleeve(
       }
 
       const stateRef = userDoc.ref.collection('meta').doc('coreSleeve');
-      const lastRebalance = (await stateRef.get()).get('lastRebalance') as string | undefined;
-      if (!istRebalanceFaellig(lastRebalance ?? null, now)) continue;
+      const stand = await stateRef.get();
+      const lastRebalance = stand.get('lastRebalance') as string | undefined;
+      // Neues Ziel ⇒ sofort fällig, auch mitten in der Woche.
+      const zielNeu = stand.get('zielVersion') !== SOCKEL_ZIEL_VERSION;
+      if (!zielNeu && !istRebalanceFaellig(lastRebalance ?? null, now)) continue;
       if (!rebalanceJetzt(hatBroker, aktienOffen)) {
         logger.info(`Sockel-Rebalancing ${userDoc.id}: Börse zu — verschoben, nicht gestempelt`);
         continue;
@@ -1074,6 +1124,19 @@ async function rebalanceCoreSleeve(
       // und schrumpft er mit dem Konto, statt auf einem alten Betrag zu
       // stehen, den niemand mehr nachvollziehen kann.
       const budget = (equity * anteil) / 100;
+
+      const hindernis = sockelHindernis(ziel, alle, arbeitend, userDoc.get('risk.abgleich'), tore.einstieg, now)
+        // Reicht das Budget nicht für EIN Stück, bliebe nach den Verkäufen nur Bargeld.
+        ?? (ziel.some((z) => classify(z.symbol) !== 'crypto' && budget * z.weight < (preise.get(z.symbol) ?? 0)) ? 'budget_unter_einem_stueck' : null);
+      if (hindernis !== null) {
+        // VERSCHOBEN, nicht gestempelt — der nächste Tageslauf fragt neu.
+        await stateRef.set(
+          { einstiegGesperrt: tore.einstieg, wartetAuf: hindernis, gesperrtAt: now.toISOString() },
+          { merge: true },
+        );
+        logger.warn(`Sockel-Rebalancing ${userDoc.id}: heute keine Umschichtung — ${hindernis}`);
+        continue;
+      }
       // Nachschub (Owner 20.08.: „nicht alles als Bargeld liegen lassen"):
       // gehaltene Sockel-Positionen zurück ans Zielgewicht. Genau hier
       // entstand der Bargeld-Berg — `rebalanceOrders` kauft nur FEHLENDE
@@ -1088,8 +1151,8 @@ async function rebalanceCoreSleeve(
         }
       }
       const orders = [
-        ...rebalanceOrders(new Set(sockel.keys()), ziel, budget),
-        ...nachschubOrders(werte, ziel, budget),
+        ...rebalanceOrders(new Set(sockel.keys()), [...ziel], budget),
+        ...nachschubOrders(werte, [...ziel], budget, SOCKEL_NACHSCHUB_TOLERANZ),
       ]
         .filter((o) => o.side === 'sell' || preise.has(o.symbol))
         // Sicherung 2: Verkauft wird nur, was dem Sockel gehört.
@@ -1097,15 +1160,24 @@ async function rebalanceCoreSleeve(
 
       let ausgefuehrt = 0;
       let versucht = 0;
-      // Positionszahl des SOCKELS fürs Limit — die Besitzgrenze gilt in beide
-      // Richtungen: Aktive Positionen zählen nicht gegen den Sockel (wie
-      // Sockel-Positionen nicht gegen den Scan), aber mehr als das geklemmte
-      // Limit baut auch der Sockel nicht auf.
-      let offenZahl = sockel.size;
-      const posLimit = maxOpenPositions(clamped);
+      // Kein Positionslimit mehr: Das Ziel ist EIN Fonds. Zählten noch nicht
+      // verkaufte Alt-Titel dagegen, sperrten sie ausgerechnet dessen Kauf.
       // Verkäufe, die heute nicht gehen konnten (kein Kurs, Broker nicht
       // lesbar) — dann bleibt das Rebalancing fällig statt eine Woche zu ruhen.
       let verkaufOffen = 0;
+      /* Ein Kauf des Ziels, der heute nicht oder nur zum Teil zustande kam
+       * (Verkaufserlös noch nicht da, Order nicht gefüllt). `rebalanceErledigt`
+       * reicht hier nicht: Nach acht gelungenen Verkäufen und EINEM
+       * gescheiterten Kauf gälte der Tausch als erledigt, und das Geld läge
+       * eine Woche brach. */
+      let kaufOffen = 0;
+      const buchCash = async (): Promise<number> =>
+        ((await userDoc.ref.get()).get('wallet.paperBalance') as number | undefined) ?? 0;
+      const cashVorher = await buchCash();
+      /* Erlöse aus Positionen, die NUR im Buch stehen: Der Broker bekommt
+       * dieses Geld nie — auf einem Broker-Konto ist es kein freies Bargeld
+       * (Red-Team Runde 2: 36 SPY bei 1.000 $ Broker-Cash). */
+      let nurBuchErloes = 0;
       for (const o of orders) {
         const preis = o.side === 'sell'
           ? await verkaufsPreis(o.symbol, sockel.get(o.symbol)?.avgEntry, preise, hatBroker)
@@ -1117,39 +1189,38 @@ async function rebalanceCoreSleeve(
         const cls = classify(o.symbol);
         if (o.side === 'sell') {
           versucht += 1;
+          const nurBuch = hatBroker && sockel.get(o.symbol)?.broker !== true;
+          const cashDavor = nurBuch ? await buchCash() : 0;
           const r = await executeTrade(
             { uid: userDoc.id, symbol: o.symbol, side: 'sell', price: preis, source: 'engine', riskExit: 'core_rebalance', assetClass: cls },
             clamped,
             laufId,
           );
-          if (r.executed) {
-            ausgefuehrt += 1;
-            // Teilausführung: Rest lebt beim Broker weiter, die Position
-            // belegt das Limit im selben Lauf also weiter (Naht-Befund
-            // 24.08., s. scanMarket.ts-Kommentar beim Risk-Exit).
-            if (r.trade?.teilSchluss !== true) offenZahl -= 1;
-          } else if (r.reason === 'broker_nicht_erreichbar') verkaufOffen += 1;
+          if (nurBuch) nurBuchErloes += (await buchCash()) - cashDavor;
+          if (r.executed) ausgefuehrt += 1;
+          // JEDER nicht vollständige Verkauf bleibt offen (Red-Team 02.01., S1):
+          // `broker_schutz_storno_offen` etwa heißt, dass nichts gesendet wurde.
+          if (!r.executed || r.trade?.teilSchluss === true) verkaufOffen += 1;
           continue;
         }
-        // Käufe stehen unter den Einstiegs-Toren (H2) und dem Positionslimit.
-        // Nachschub-Käufe (Aufstockung einer BESTEHENDEN Sockel-Position)
-        // zählen nicht gegen das Limit — sie öffnen nichts.
-        if (tore.einstieg) continue;
-        if (symbolSperreAusVermerk(userDoc.get('risk.abgleich'), o.symbol, now)) continue; // s. o.
+        // Tore, Symbol-Sperre und fremde Bestände hat `sockelHindernis` geprüft.
         const aufstockung = sockel.has(o.symbol);
-        if (!aufstockung && offenZahl >= posLimit) continue;
-        // Ein Symbol, das die AKTIVE Engine schon hält, darf der Sockel nicht
-        // kaufen — der Broker führte beide zu einer Position zusammen und die
-        // Besitzgrenze wäre verwischt. Beim nächsten Takt ist es meist frei.
-        if (alle.has(o.symbol) && !aufstockung) continue;
-        // Dasselbe gilt für ein Symbol, zu dem noch eine Einstiegs-Order
-        // arbeitet (z. B. ein stehengelassener Umkehr-Kauf von 09:35 ET):
-        // Der Nachlauf buchte deren Fill sonst in die Sockel-Position.
-        if (arbeitend.has(o.symbol)) continue;
         const fractional = cls === 'crypto';
-        const roheMenge = (o.notional ?? 0) / preis;
+        /* Höchstens das FREIE Bargeld (02.01.2027): Ein einziger Kauf über
+         * 60 % des Kontos ginge sonst auf Kredit (Margin-Konto) oder fiele
+         * ganz aus. Der Broker-Stand im Vermerk stammt von VOR diesem Lauf —
+         * die eben gebuchten Erlöse kommen deshalb obendrauf (Red-Team M1:
+         * sonst 7 statt 88 Stück gekauft). */
+        const cashJetzt = await buchCash();
+        const frei = kapitalDeckel(userDoc.get('risk.abgleich'), cashVorher, now.toISOString()) + (cashJetzt - cashVorher - nurBuchErloes);
+        const betrag = Math.min(o.notional ?? 0, Math.max(0, frei) * SOCKEL_BARGELD_ANTEIL);
+        const roheMenge = betrag / preis;
         const qty = fractional ? Math.floor(roheMenge * 1e6) / 1e6 : Math.floor(roheMenge);
-        if (qty < (fractional ? 1e-6 : 1)) continue;
+        if (qty < (fractional ? 1e-6 : 1)) {
+          // Ziel bezahlbar, aber das Geld ist noch gebunden ⇒ morgen erneut.
+          if ((o.notional ?? 0) >= preis) kaufOffen += 1;
+          continue;
+        }
         versucht += 1;
         const r = await executeTrade(
           {
@@ -1164,36 +1235,28 @@ async function rebalanceCoreSleeve(
             // Aufstockung ausdrücklich markieren (s. Momentum-Wallet oben).
             ...(aufstockung ? { aufstockung: true } : {}),
             bucket: bucketKey({ assetClass: cls, timeframe: 'daily', signature: 'core', side: 'long' }),
-            signalContext: { typ: 'momentum' },
+            signalContext: { typ: 'sockel' },
           },
           clamped,
           laufId,
         );
-        if (r.executed) {
-          ausgefuehrt += 1;
-          if (!aufstockung) offenZahl += 1;
-        }
+        if (r.executed) ausgefuehrt += 1;
+        // Auch ein zu kleiner Kauf ist offen: gedeckelt oder nur teilgefüllt.
+        const fehlt = (o.notional ?? 0) - (r.executed ? (r.trade?.qty ?? qty) * preis : 0);
+        if (fehlt >= preis && fehlt > (o.notional ?? 0) * SOCKEL_NACHSCHUB_TOLERANZ) kaufOffen += 1;
       }
 
       const offenSeit = verkaufOffenSeit((await stateRef.get()).get('verkaufOffenSeit'), verkaufOffen, now);
       const verkaufWarten = verkaufAufschieben(offenSeit, now, userDoc.id);
-      // Gesperrte Käufe VERSCHIEBEN das Rebalancing (siehe oben bei den
-      // Momentum-Wallets) — der Stempel bleibt dann stehen.
-      if (tore.einstieg) {
+      if (!verkaufWarten && kaufOffen === 0 && rebalanceErledigt(versucht, ausgefuehrt)) {
         await stateRef.set(
-          { einstiegGesperrt: tore.einstieg, gesperrtAt: now.toISOString() },
-          { merge: true },
-        );
-        logger.info(`Sockel-Rebalancing ${userDoc.id}: Käufe gesperrt — ${tore.einstieg}`);
-      } else if (!verkaufWarten && rebalanceErledigt(versucht, ausgefuehrt)) {
-        await stateRef.set(
-          { lastRebalance: now.toISOString(), orders: orders.length, executed: ausgefuehrt, anteilPct: anteil, einstiegGesperrt: null, verkaufOffenSeit: null },
+          { lastRebalance: now.toISOString(), orders: orders.length, executed: ausgefuehrt, anteilPct: anteil, zielVersion: SOCKEL_ZIEL_VERSION, einstiegGesperrt: null, wartetAuf: null, verkaufOffenSeit: null },
           { merge: true },
         );
       } else {
         // Versucht, nichts ausgeführt — nächster Lauf erneut (s. `rebalanceErledigt`).
         await stateRef.set(
-          { letzterVersuch: now.toISOString(), orders: orders.length, versucht, executed: ausgefuehrt, anteilPct: anteil, verkaufOffenSeit: offenSeit },
+          { letzterVersuch: now.toISOString(), orders: orders.length, versucht, executed: ausgefuehrt, anteilPct: anteil, wartetAuf: kaufOffen > 0 ? 'kauf' : 'verkauf', verkaufOffenSeit: offenSeit },
           { merge: true },
         );
       }
@@ -1309,19 +1372,18 @@ export async function runMomentumAusfuehrung(
 ): Promise<{ konten: number; orders: number; grund?: string }> {
   const db = getFirestore();
   const doc = await db.doc('meta/momentum').get();
-  const ziel = doc.get('zielGewichte') as TargetPosition[] | undefined;
+  /* Zwei unabhängige Ziele (02.01.2027): die Rangliste für Konten im
+   * Momentum-Modus und der S&P-500-Fonds für den Sockel. Fehlt das eine,
+   * darf das andere trotzdem laufen — der Sockel braucht keine Rangliste. */
+  const ranglisteRoh = doc.get('zielGewichte') as TargetPosition[] | undefined;
   const zielAt = doc.get('zielAt') as string | undefined;
   const alterMs = zielAt ? now.getTime() - Date.parse(zielAt) : Number.NaN;
-  if (!Array.isArray(ziel) || !Number.isFinite(alterMs) || alterMs > ZIEL_MAX_ALTER_TAGE * 86_400_000) {
-    logger.info('momentumAusfuehrung: kein frisches Ziel — nichts zu tun');
-    return { konten: 0, orders: 0, grund: 'kein_frisches_ziel' };
-  }
-  // Hat der Abendlauf wegen fehlender Qualitätsdaten ausgesetzt, gilt das
-  // auch hier (Prüfbefund 05.10.) — nicht mit einem älteren Ziel nachholen.
-  if (doc.get('ausgesetzt') === true) {
-    logger.info('momentumAusfuehrung: Abendlauf hat ausgesetzt — heute kein Rebalancing');
-    return { konten: 0, orders: 0, grund: 'ausgesetzt' };
-  }
+  const ranglisteGrund = !Array.isArray(ranglisteRoh) || !Number.isFinite(alterMs) || alterMs > ZIEL_MAX_ALTER_TAGE * 86_400_000
+    ? 'kein_frisches_ziel'
+    // Hat der Abendlauf wegen fehlender Qualitätsdaten ausgesetzt, gilt das
+    // auch hier (Prüfbefund 05.10.) — nicht mit einem älteren Ziel nachholen.
+    : doc.get('ausgesetzt') === true ? 'ausgesetzt' : null;
+  const rangliste = ranglisteGrund === null ? ranglisteRoh! : [];
   /* Kurse für das Ziel UND alles, was Broker-Konten im Sockel/Momentum-Depot
    * halten: Sonst bewertete das Budget gehaltene Titel zum Einstand. Fehlt ein
    * Ziel-Kurs (Yahoo-Ausfall), wird NICHTS getan: Die Käufe fielen sonst still
@@ -1331,16 +1393,14 @@ export async function runMomentumAusfuehrung(
   // Risiko-Puls; ein Filter über die Collection-Group bräuchte einen eigenen Index.
   const gehaltenSnap = await db.collectionGroup('positions').select().get().catch(() => null);
   const gehaltene = gehaltenSnap ? gehaltenSnap.docs.map((d) => d.id) : [];
-  const quotes = await getSparkBatch([...new Set([...ziel.map((z) => z.symbol), ...gehaltene])]);
+  const quotes = await getSparkBatch([...new Set([...SOCKEL_ZIEL, ...rangliste].map((z) => z.symbol).concat(gehaltene))]);
   const preise = new Map<string, number>();
   for (const [sym, q] of quotes) if (q.price > 0) preise.set(sym, q.price);
-  const fehlend = ziel.filter((z) => !preise.has(z.symbol)).map((z) => z.symbol);
-  if (fehlend.length > 0) {
-    logger.warn(`momentumAusfuehrung: Kurse fehlen für ${fehlend.join(', ')} — heute kein Rebalancing`);
-    return { konten: 0, orders: 0, grund: 'kurse_fehlen' };
-  }
-  const echte = await rebalanceMomentumUsers(ziel, preise, now, true);
-  const sockel = await rebalanceCoreSleeve(ziel, preise, now, true);
+  const fehlend = rangliste.filter((z) => !preise.has(z.symbol)).map((z) => z.symbol);
+  const grund = ranglisteGrund ?? (fehlend.length > 0 ? 'kurse_fehlen' : null);
+  if (grund !== null) logger.info(`momentumAusfuehrung: Momentum-Konten heute ohne Rebalancing — ${grund} ${fehlend.join(', ')}`);
+  const echte = grund === null ? await rebalanceMomentumUsers(rangliste, preise, now, true) : { konten: 0, orders: 0 };
+  const sockel = await rebalanceCoreSleeve(SOCKEL_ZIEL, preise, now, true);
   await db.doc('meta/momentum').set(
     {
       ausfuehrung: {

@@ -1525,6 +1525,34 @@ export async function executeTrade(
     }
   }
 
+  /* Aufstockung einer Broker-Position (Red-Team 02.01.2027, M2): Solange der
+   * eigene Schutz-Stop (Verkauf) im Buch steht, weist Alpaca jeden Kauf im
+   * selben Symbol als Wash-Trade ab — der Nachschub des Sockels wäre an
+   * seinem eigenen Sicherheitsnetz gescheitert, jeden Tag aufs Neue. Also
+   * Stop aufheben, kaufen, Stop über die GESAMTE Menge neu legen. Lebt er
+   * noch oder hat er gerade gefüllt, wird nicht gekauft: Den Fill bucht der
+   * nächste Scan über den unveränderten Link. Scheitert der Kauf, kommt der
+   * Stop sofort wieder hinein; dazwischen hält die Engine die Notbremse. */
+  const stopVorKauf = eroeffnet && position !== null && position.broker === true ? position.schutz ?? null : null;
+  if (stopVorKauf?.orderId) {
+    const aufhebung = await schutzAufheben(verbindung, req.uid, req.symbol, stopVorKauf)
+      .catch(() => ({ stand: 'offen' }) as const);
+    if (aufhebung.stand !== 'frei') {
+      logger.warn(`executeTrade ${req.uid} ${req.symbol}: Schutz-Stop steht dem Nachkauf im Weg (${aufhebung.stand}) — vertagt`);
+      return { executed: false, reason: 'broker_schutz_storno_offen' };
+    }
+    /* Der Link an der Position bleibt ABSICHTLICH stehen (Red-Team Runde 2):
+     * `schutzAnlegen` ersetzt ihn, sobald der neue Stop angenommen ist. Ohne
+     * Link pflegt den Stop niemand mehr — und hat der Scan ihn im selben
+     * Moment nachgezogen, zeigt der Link längst auf den NEUEN Stop; gelöscht
+     * hielte der die Stücke fest, und kein Ausstieg käme mehr durch. */
+  }
+  const stopZurueck = async (): Promise<void> => {
+    if (stopVorKauf?.orderId) {
+      await schutzAnlegen(verbindung, req.uid, req.symbol, risikoFuer(strategy.engine, klasse, position!.core === true, position!.quelle ?? null), klasse, lauf);
+    }
+  };
+
   const routing = await routeOrder(verbindung, {
     uid: req.uid,
     symbol: req.symbol,
@@ -1569,9 +1597,11 @@ export async function executeTrade(
     });
   }
   if (!routing.ausgefuehrt) {
+    await stopZurueck();
     return { executed: false, reason: `broker_${routing.grund ?? 'unbekannt'}` };
   }
   if (await fillSchonGebucht(req.uid, routing.brokerOrderId)) {
+    await stopZurueck();
     logger.info(`executeTrade ${req.uid} ${req.symbol}: Fill ${routing.brokerOrderId} war schon gebucht`);
     return { executed: false, reason: 'fill_schon_gebucht' };
   }
@@ -1604,6 +1634,7 @@ export async function executeTrade(
    * dass es überhaupt etwas zum Aufräumen gibt und der Fall nicht erst
    * beim Abgleich als anonymer „Fremdbestand" auftaucht. */
   if (!buchung.executed) {
+    await stopZurueck();
     /* Cooldown stempeln (Audit 13.08., K-2a): Ohne ihn sah der nächste
      * 5-Minuten-Scan dasselbe Kaufsignal, keine Position, keinen Cooldown —
      * und kaufte ERNEUT echt, alle fünf Minuten, solange das Signal stand.

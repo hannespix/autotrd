@@ -283,6 +283,7 @@ describe('Quelltext-Wächter: die Verdrahtung', () => {
     expect(schon).toBeLessThan(buchung);
     expect(buchung).toBeLessThan(routing);
     // Gelöst wird NACH gelungener Teilschluss-Buchung (M-B) — und im „schon gebucht"-Zweig
+    // Der Nachkauf (02.01.2027) löst NICHT: ohne Link pflegt den Stop niemand mehr.
     expect(anzahl(et, 'await schutzVerknuepfungLoesen(req.uid, req.symbol);')).toBe(2);
     expect(et).toContain("} else if (aufhebung.restStorniert === true && aufhebungsBuchung.trade?.teilSchluss === true) {");
     // im „schon gebucht"-Zweig gibt es KEIN return — der Rest geht ins Routing
@@ -334,7 +335,9 @@ describe('Quelltext-Wächter: die Verdrahtung', () => {
   it('M4: Momentum, Sockel und Handeingabe fragen die Symbol-Sperre', () => {
     const momentum = lies('scheduled', 'momentumRun.ts');
     const trade = lies('callable', 'trade.ts');
-    expect(anzahl(momentum, "symbolSperreAusVermerk(userDoc.get('risk.abgleich'), o.symbol, now)")).toBe(2);
+    expect(anzahl(momentum, "symbolSperreAusVermerk(userDoc.get('risk.abgleich'), o.symbol, now)")).toBe(1);
+    // Der Sockel fragt sie in `sockelHindernis` — vor dem ersten Verkauf.
+    expect(anzahl(momentum, 'if (symbolSperreAusVermerk(vermerk, symbol, now)) return `${symbol}_abgleich`;')).toBe(1);
     expect(trade).toContain("throw new HttpsError('failed-precondition', 'srv.fremdbestand');");
   });
 

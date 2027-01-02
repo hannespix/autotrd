@@ -31,6 +31,7 @@ import { logger } from 'firebase-functions/v2';
 import {
   abgeschlosseneKerzen,
   bucketKey,
+  SOCKEL_SYMBOL,
   classify,
   clusterHasRoom,
   handelstageSeit,
@@ -49,6 +50,8 @@ import {
   type Position,
   type Strategy,
   type UmkehrAusstiegGrund,
+  sockelNotbremseLevel,
+  sockelRisk,
 } from '../../../shared/src/index.js';
 import { UMKEHR_KRYPTO_LIMIT_PUFFER, executeTrade, kapitalDeckel, resolveBrokerMode } from '../core/broker.js';
 import { kontoTore, symbolSperreAusVermerk } from '../core/kontoTore.js';
@@ -475,7 +478,10 @@ export async function umstellungEinmal(now: Date): Promise<number> {
 
 /** Klasse vom Auto-Regler bzw. Owner abgeschaltet? Dann kauft auch die Umkehr dort nicht. */
 const klasseErlaubt = (clamped: Strategy) => (symbol: string): boolean =>
-  klemmeGewicht(clamped.engine.classWeights?.[classify(symbol)]) > 0;
+  klemmeGewicht(clamped.engine.classWeights?.[classify(symbol)]) > 0
+  // Den Sockel-Fonds kauft nur der Sockel: Beide im selben Symbol ergäben EINE
+  // Broker-Position, und der Sockel käme nie zu seinem Kauf (02.01.2027).
+  && !(corePct(clamped) > 0 && symbol === SOCKEL_SYMBOL);
 
 async function ladeKerzen(symbole: readonly string[], now: Date): Promise<Map<string, DailyBar[]>> {
   const kerzen = new Map<string, DailyBar[]>();
@@ -618,8 +624,8 @@ async function fuehreAus(
     }
   }
 
-  /* 1c) Schutz-Runde (Task 45, 24.11.): Jede verbleibende Umkehr-Position
-   * am Broker bekommt ihren Stop zurück, wenn er fehlt. Bisher kam ein
+  /* 1c) Schutz-Runde (Task 45, 24.11.): Jede verbleibende Umkehr- und
+   * Sockel-Position am Broker bekommt ihren Stop zurück, wenn er fehlt. Bisher kam ein
    * einmal stornierter Stop nie wieder (s. `heileSchutz`). Läuft am Ende —
    * nach Verkäufen und Käufen — und darf den Lauf nie anhalten. */
   const schutzRunde = async (): Promise<void> => {
@@ -656,7 +662,7 @@ async function fuehreAus(
           break;
         }
         const klasse = classify(sym);
-        const befund = await heileSchutz(verbindung, k.id, sym, p, umkehrRisk(umkehrParameterFuer(klasse)), klasse, kennung);
+        const befund = await heileSchutz(verbindung, k.id, sym, p, p.core === true ? sockelRisk() : umkehrRisk(umkehrParameterFuer(klasse)), klasse, kennung);
         if (befund === 'angelegt') logger.info(`Umkehr ${k.id} ${sym}: Schutz-Stop fehlte — neu angelegt`);
         else if (befund === 'kein_bestand') logger.warn(`Umkehr ${k.id} ${sym}: Schutz-Stop fehlt, aber der Broker führt die Stücke nicht frei — kein neuer`);
         else if (befund === 'gefuellt') logger.warn(`Umkehr ${k.id} ${sym}: Schutz-Stop hat gefüllt, Position steht noch im Buch — der nächste Exit bucht den Fill`);
@@ -806,18 +812,21 @@ export const SCHUTZ_RUNDE_ABSTAND = 1.03;
 
 /**
  * Prüft die Schutz-Runde diese Position (pur)? Nur Long-Positionen der
- * Umkehr am Broker, mit Kurs, und nur mit Abstand zur Notbremse.
+ * Umkehr und des Sockels am Broker, mit Kurs, und nur mit Abstand zur
+ * Notbremse. Sockel seit 02.01.2027: Dort ersetzte sonst niemand einen
+ * toten Stop — und er ist jetzt die größte Position des Kontos.
  */
 export function umkehrSchutzPruefbar(
   p: Pick<Position, 'broker' | 'side' | 'avgEntry' | 'quelle' | 'core' | 'qty'>,
   kurs: number | null,
   klasse: string | null,
 ): boolean {
-  if (p.broker !== true || p.side === 'short' || !umkehrBesitz(p as Position)) return false;
+  if (p.broker !== true || p.side === 'short' || !(p.core === true || umkehrBesitz(p as Position))) return false;
   // Unter einem ganzen Stück gibt es keinen Broker-Stop (Alpaca: Stops nur für
   // ganze Stücke) — dort die Runde zu fahren, hieße jeden Lauf „kein Plan".
   if (kurs === null || !(kurs > 0) || !(p.avgEntry > 0) || !(p.qty >= 1)) return false;
-  return kurs > umkehrNotbremseLevel(p.avgEntry, umkehrParameterFuer(klasse)) * SCHUTZ_RUNDE_ABSTAND;
+  const bremse = p.core === true ? sockelNotbremseLevel(p.avgEntry) : umkehrNotbremseLevel(p.avgEntry, umkehrParameterFuer(klasse));
+  return kurs > bremse * SCHUTZ_RUNDE_ABSTAND;
 }
 
 /**

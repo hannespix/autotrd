@@ -328,7 +328,7 @@ describe('Quelltext-Wächter: die Verdrahtung', () => {
   it('M1: der Sockel-Lauf kauft kein Symbol, zu dem noch eine Einstiegs-Order arbeitet', () => {
     const mom = lies('scheduled', 'momentumRun.ts');
     expect(mom).toContain('const arbeitend = await offeneEinstiegsSymbole(userDoc.id);');
-    expect(mom).toContain('if (arbeitend.has(o.symbol)) continue;');
+    expect(mom).toContain('if (arbeitend.has(symbol)) return `${symbol}_order_laeuft`;');
     expect(broker).toContain("if (art !== 'exit_offen' && typeof symbol === 'string' && symbol) symbole.add(symbol);");
   });
 

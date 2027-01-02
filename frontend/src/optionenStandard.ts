@@ -126,8 +126,8 @@ export const STANDARD_TEXT_DE: Record<string, OptionText> = {
     wirkung: `Plus 1 heißt: Ein Wert mehr darf gleichzeitig offen sein. Mehr Werte verteilen das Risiko, jeder einzelne zählt dann weniger. Der ruhige Sockel zählt nicht mit. Höchstens ${MAX_OPEN_POSITIONS_CAP}.`,
   },
   corePct: {
-    kurz: 'So viel Prozent deines Geldes liegt ruhig in den stärksten Werten, statt aktiv gehandelt zu werden.',
-    wirkung: `Plus 10 heißt: 10 % mehr von deinem Geld ruht im Sockel (selten umgeschichtet, kaum Gebühren, nur Notbremse bei −25 %), 10 % weniger steht der aktiven Engine zur Verfügung. 0 = kein Sockel: Die vorhandenen Sockel-Positionen werden dann am Abend verkauft, mit Gebühren. Höchstens ${CORE_PCT_CAP}.`,
+    kurz: 'So viel Prozent deines Geldes liegt dauerhaft in einem S&P-500-Fonds, statt aktiv gehandelt zu werden.',
+    wirkung: `Plus 10 heißt: 10 % mehr von deinem Geld liegt im S&P-500-Fonds (kaum Gebühren, nur Notbremse bei −25 %). Die Kurzfrist-Umkehr bemisst neue Käufe an höchstens 40 % des Kontos und wird erst ab 60 % Sockel kleiner. 0 = kein Sockel: Die vorhandenen Sockel-Positionen werden dann am Abend verkauft, mit Gebühren. Höchstens ${CORE_PCT_CAP}.`,
   },
   leverage: {
     kurz: 'Ob das Depot mit geliehenem Geld handeln darf.',
@@ -229,8 +229,8 @@ export const STANDARD_TEXT_EN: Record<string, Partial<OptionText>> = {
     wirkung: `Plus 1 means one more symbol may be open at once. More symbols spread the risk; each one matters less. The calm core does not count. At most ${MAX_OPEN_POSITIONS_CAP}.`,
   },
   corePct: {
-    kurz: 'The share of your money that rests in the strongest symbols instead of being traded actively.',
-    wirkung: `Plus 10 means 10% more of your money rests in the core (rarely reshuffled, hardly any fees, only an emergency brake at −25%) and 10% less is available to the active engine. 0 = no core: the existing core positions are then sold in the evening, with fees. At most ${CORE_PCT_CAP}.`,
+    kurz: 'The share of your money that permanently sits in an S&P 500 fund instead of being traded actively.',
+    wirkung: `Plus 10 means 10% more of your money sits in the S&P 500 fund (hardly any fees, only an emergency brake at −25%). The short-term reversal sizes new buys against at most 40% of the account and only shrinks above a 60% core. 0 = no core: the existing core positions are then sold in the evening, with fees. At most ${CORE_PCT_CAP}.`,
   },
   leverage: {
     kurz: 'Whether the wallet may trade with borrowed money.',

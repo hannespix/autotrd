@@ -123,8 +123,10 @@ describe('Regeln', () => {
   });
 
   it('Positionswert: aktives Kapital (nach Sockel) durch 10 Plätze', () => {
-    expect(umkehrPositionsWert(100_000, 0)).toBe(10_000);
-    expect(umkehrPositionsWert(100_000, 40)).toBe(6_000);
+    // Höchstens 40 % des Kontos (Owner 02.01.2027), auf 10 Plätze verteilt.
+    expect(umkehrPositionsWert(100_000, 0)).toBe(4_000);
+    expect(umkehrPositionsWert(100_000, 60)).toBe(4_000);
+    expect(umkehrPositionsWert(100_000, 90)).toBe(1_000);
     expect(umkehrPositionsWert(100_000, 140)).toBe(0);
     expect(umkehrPositionsWert(-5, 0)).toBe(0);
   });

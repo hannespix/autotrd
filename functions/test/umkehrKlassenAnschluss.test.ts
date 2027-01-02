@@ -33,7 +33,9 @@ describe('Keine Rückkehr per Schalter — und die Klasse wird auch am Morgen ge
   });
 
   it('die Umkehr liest das Klassen-Gewicht — am Abend im Plan UND am Morgen vor dem Kauf', () => {
-    expect(lauf).toContain('klemmeGewicht(clamped.engine.classWeights?.[classify(symbol)]) > 0;');
+    expect(lauf).toContain('klemmeGewicht(clamped.engine.classWeights?.[classify(symbol)]) > 0\n');
+    // … und lässt den Sockel-Fonds dem Sockel (02.01.2027).
+    expect(lauf).toContain('&& !(corePct(clamped) > 0 && symbol === SOCKEL_SYMBOL);');
     expect(lauf).toContain('const klasseAn = klasseErlaubt(clamped);');
     expect(lauf).toContain('klasseAn(x.symbol) && !alle.has(x.symbol) && !symbolSperreAusVermerk(');
     expect(lauf).toContain('ohne.klasseAus += klasseAus;');

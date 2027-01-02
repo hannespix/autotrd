@@ -150,7 +150,9 @@ describe('Golden-Wächter — die deutschen Tips sind byte-gleich zum Bestand', 
   it('Kernaussagen der langen Texte unverändert', () => {
     expect(INFO_DE['stopLoss']?.d).toContain('Automatische Verkaufs-Reißleine');
     expect(INFO_DE['riskPerTrade']?.d).toContain('wie viel darf ich verlieren, wenn der Stop greift');
-    expect(INFO_DE['corePct']?.d).toContain('200-Tage-Schnitt');
+    // Seit 02.01.2027: S&P-500-Fonds statt Rangliste — samt ehrlichem Risiko.
+    expect(INFO_DE['corePct']?.d).toContain('S&P 500');
+    expect(INFO_DE['corePct']?.d).toContain('mehr als die Hälfte');
     expect(INFO_DE['leverage']?.d).toContain('Margin-Call');
     expect(INFO_DE['atrStop']?.d).toContain('Typisch: 1,5–3');
   });
