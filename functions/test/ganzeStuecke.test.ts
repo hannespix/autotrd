@@ -28,7 +28,7 @@ describe('ganzeStueckeWoMoeglich', () => {
   });
   it('Quelltext-Wächter: der Buchungspfad rundet die geplante Menge über diese Regel', () => {
     const broker = readFileSync(join(import.meta.dirname, '..', 'src', 'core', 'broker.ts'), 'utf8');
-    expect(broker).toContain('const qty = ganzeStueckeWoMoeglich(planeMenge(req, strategy, {');
+    expect(broker).toContain('let qty = ganzeStueckeWoMoeglich(planeMenge(req, strategy, {');
     expect(broker).toContain('}), klasse, eroeffnet);');
   });
 });

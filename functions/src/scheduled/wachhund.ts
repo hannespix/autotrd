@@ -126,6 +126,9 @@ export async function wachhundLauf(now = new Date()): Promise<{
     bewerteAbgleich({
       fehlbestand: health.get('broker.fehlbestand') as number | undefined,
       shortOhneBuch: health.get('broker.shortOhneBuch') as number | undefined,
+      fehler: health.get('broker.fehler') as number | undefined,
+      // Zwei Stunden: auch der EINE Versuch eines Tageslaufs soll die Stunde bis zur Meldung überdauern.
+      echtgeldWartet: now.getTime() - Date.parse(String(health.get('echtgeldWartet.at') ?? '')) < 120 * 60_000,
     }),
     now.toISOString(),
   );

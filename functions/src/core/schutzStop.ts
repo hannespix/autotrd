@@ -487,6 +487,18 @@ export async function schutzAnlegen(
       logger.debug(`schutzAnlegen ${uid} ${symbol}: kein Broker-Stop (${plan.grund})`);
       return false;
     }
+    /* Echtgeld (Red-Team 02.01.2027): erst der Bestand, dann der Stop. Eine
+     * Stop-Order ohne Stücke eröffnet beim Auslösen eine neue Position. Nicht
+     * lesbar oder nicht gedeckt → keiner; Scan und Schutz-Runde holen ihn nach
+     * (`heileSchutz`), bis dahin hält die Engine die Notbremse. */
+    const seite = pos.side === 'short' ? 'short' : 'long';
+    if (verbindung.mode === 'live') {
+      const b = await alpacaPosition(verbindung.mode, symbol, verbindung.schluessel, fetchImpl).catch(() => null);
+      if (b === null || b.seite !== seite || Math.min(b.qty, b.verfuegbar) < plan.qty * 0.995) {
+        logger.error(`schutzAnlegen ${uid} ${symbol}: kein Echtgeld-Stop — Bestand nicht belegt`);
+        return false;
+      }
+    }
     const order = await alpacaStopOrder(
       verbindung.mode,
       {
@@ -533,10 +545,10 @@ export async function schutzAnlegen(
       logger.warn(`schutzAnlegen ${uid} ${symbol}: Position weg oder Link nicht schreibbar — neue Schutz-Order ${order.id} zurückgenommen`);
       return false;
     }
-    if (opts.bestandNachlesen === true) {
+    if (opts.bestandNachlesen === true || verbindung.mode === 'live') {
       // Wirft die Nachfrage, gilt der Bestand als unbelegt — zurücknehmen.
       const danach = await alpacaPosition(verbindung.mode, symbol, verbindung.schluessel, fetchImpl).catch(() => 'unklar' as const);
-      const gedeckt = danach !== 'unklar' && danach !== null && danach.seite === (pos.side === 'short' ? 'short' : 'long') && danach.qty >= plan.qty * 0.995;
+      const gedeckt = danach !== 'unklar' && danach !== null && danach.seite === seite && danach.qty >= plan.qty * 0.995;
       if (!gedeckt) {
         await alpacaOrderStornieren(verbindung.mode, order.id, verbindung.schluessel, fetchImpl).catch(() => undefined);
         await posRef(uid, symbol).update({ schutz: null }).catch(() => undefined);

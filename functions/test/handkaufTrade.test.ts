@@ -5,7 +5,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const W = vi.hoisted(() => ({ user: {} as Record<string, unknown>, pos: {} as Record<string, Record<string, unknown>>, kurs: 0, orders: [] as Array<Record<string, unknown>>, broker: false, sperre: {} as Record<string, unknown>, quoten: [] as string[] }));
+const W = vi.hoisted(() => ({ user: {} as Record<string, unknown>, pos: {} as Record<string, Record<string, unknown>>, kurs: 0, orders: [] as Array<Record<string, unknown>>, broker: false, live: false, sperre: {} as Record<string, unknown>, quoten: [] as string[] }));
 vi.mock('firebase-admin/firestore', () => {
   const pick = (o: unknown, p: string): unknown => p.split('.').reduce<unknown>((a, k) => (a == null ? undefined : (a as Record<string, unknown>)[k]), o);
   return {
@@ -25,6 +25,7 @@ vi.mock('../src/core/broker.js', async (o) => ({
   executeTrade: async (r: Record<string, unknown>) => { W.orders.push(r); return { executed: true, trade: {} }; },
 }));
 vi.mock('../src/core/orderRouting.js', async (o) => ({ ...(await o<object>()), brokerVerbindungLesend: async () => (W.broker ? {} : null) }));
+vi.mock('../src/core/liveGate.js', async (o) => ({ ...(await o<object>()), nurAusstiege: async () => W.live }));
 vi.mock('../src/core/universumLeser.js', () => ({ ladeUniversumSymbole: async () => new Set() }));
 
 import { DEFAULT_STRATEGY } from '../../shared/src/index.js';
@@ -45,6 +46,7 @@ beforeEach(() => {
   W.kurs = 1528.63;
   W.orders = [];
   W.broker = false;
+  W.live = false;
   W.sperre = {};
   W.quoten = [];
 });
@@ -133,5 +135,16 @@ describe('Kauf von Hand', () => {
     await order('MSFT', 'sell');
     await order('MSFT', 'sell', undefined, true);
     expect(W.quoten).toEqual(['trades', 'ausstiege', 'ausstiege']);
+  });
+  it('Echtgeld: kein Einstieg von Hand, aber jede Position lässt sich schließen', async () => {
+    W.live = true;
+    W.kurs = 400;
+    W.pos = { MSFT: { qty: 5, avgEntry: 400, broker: true }, TSLA: { qty: 3, avgEntry: 400, side: 'short', broker: true } };
+    expect(await order('AAPL', 'buy', 1)).toBe('srv.liveNichtFreigeschaltet');
+    expect(await order('MSFT', 'buy', 1)).toBe('srv.liveNichtFreigeschaltet');
+    expect(await order('MSFT', 'sell')).toBe('ok');
+    expect(await order('TSLA', 'buy')).toBe('ok');
+    // Beide dürfen nichts eröffnen, falls der Puls schneller war.
+    expect(W.orders.map((o) => [o['nurSchliessen'], o['openShort']])).toEqual([[true, undefined], [true, undefined]]);
   });
 });

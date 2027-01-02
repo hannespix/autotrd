@@ -67,7 +67,8 @@ import {
   bucketKey,
   positioningSummary,
 } from '../../../shared/src/index.js';
-import { executeTrade, kapitalDeckel, offeneEinstiegsSymbole, resolveBrokerMode } from '../core/broker.js';
+import { executeTrade, kapitalDeckel, offeneEinstiegsSymbole } from '../core/broker.js';
+import { nurAusstiege } from '../core/liveGate.js';
 import { kontoTore, symbolSperreAusVermerk } from '../core/kontoTore.js';
 import { mayTrade } from '../core/access.js';
 import { clampStrategyRisk, corePct, maxOpenPositions } from '../core/rulesTrading.js';
@@ -673,6 +674,19 @@ export function sockelHindernis(
  */
 export const SOCKEL_NACHSCHUB_TOLERANZ = 0.05;
 
+/**
+ * Konto-Tore für Momentum und Sockel: Die PDT-Bremse gilt hier nicht (ein
+ * Kauf plant keinen Daytrade), und ein Echtgeld-Konto darf nur VERKAUFEN
+ * (02.01.2027) — vorher übersprangen beide Läufe es ganz.
+ */
+export function torFuer<T extends { handel: string | null; einstieg: string | null }>(
+  tore: T,
+  echtgeld: boolean,
+): Omit<T, 'einstieg'> & { einstieg: string | null } {
+  if (echtgeld) return { ...tore, einstieg: 'live_verriegelt' };
+  return tore.einstieg === 'pdt_schutz' ? { ...tore, einstieg: null } : tore;
+}
+
 /** Vom freien Bargeld höchstens dieser Anteil — Luft für Kursbewegung und Gebühr. */
 export const SOCKEL_BARGELD_ANTEIL = 0.99;
 
@@ -784,9 +798,8 @@ async function rebalanceMomentumUsers(
       const roh = userDoc.get('settings.strategy') as Strategy | undefined;
       if (!roh || !isStrategy(roh)) continue;
       if (roh.engine.running !== true) continue;
-      // Dieselben Tore wie im Scan: Echtgeld bleibt verriegelt, nicht
-      // freigeschaltete Konten handeln nicht.
-      if (resolveBrokerMode(roh) !== 'paper') continue;
+      // Dieselben Tore wie im Scan: nicht freigeschaltete Konten handeln
+      // nicht; Echtgeld darf verkaufen, aber nichts eröffnen (`torFuer`).
       if (!mayTrade(userDoc.data())) continue;
       // Konto mit Broker? Entscheidet über Zeitpunkt (s. `rebalanceJetzt`) und
       // darüber, welcher der beiden Läufe zuständig ist.
@@ -803,7 +816,7 @@ async function rebalanceMomentumUsers(
       const toreRoh = kontoTore(userDoc, clamped, now);
       /* Die PDT-Bremse gilt hier nicht (Prüfbefund 05.10.): Momentum und
        * Sockel halten über Wochen, ein Kauf hier plant keinen Daytrade. */
-      const tore = toreRoh.einstieg === 'pdt_schutz' ? { ...toreRoh, einstieg: null } : toreRoh;
+      const tore = torFuer(toreRoh, await nurAusstiege(userDoc.id, roh));
       if (tore.handel) {
         logger.info(`Momentum-Rebalancing ${userDoc.id}: übersprungen — ${tore.handel}`);
         continue;
@@ -881,7 +894,8 @@ async function rebalanceMomentumUsers(
             // belegt das Limit im selben Lauf also weiter (Naht-Befund
             // 24.08., s. scanMarket.ts-Kommentar beim Risk-Exit).
             if (r.trade?.teilSchluss !== true) offenZahl -= 1;
-          } else if (r.reason === 'broker_nicht_erreichbar') verkaufOffen += 1;
+          }
+          if (!r.executed || r.trade?.teilSchluss === true) verkaufOffen += 1; // wie beim Sockel
           continue;
         }
         // Käufe stehen unter den Einstiegs-Toren (H2) und dem Positionslimit
@@ -940,7 +954,9 @@ async function rebalanceMomentumUsers(
       // den nächsten Tageslauf, es streicht es nicht für eine ganze Periode.
       // Die Verkäufe von heute wiederholt der nächste Lauf nicht (die
       // Positionen sind weg); offen bleiben nur die gesperrten Käufe.
-      if (tore.einstieg) {
+      // Dauerhaft gesperrt (Echtgeld) ist kein „morgen wieder": Ohne Stempel
+      // würde täglich statt wöchentlich verkauft, was kurz aus der Liste fällt.
+      if (tore.einstieg && tore.einstieg !== 'live_verriegelt') {
         await stateRef.set(
           { einstiegGesperrt: tore.einstieg, gesperrtAt: now.toISOString() },
           { merge: true },
@@ -1028,7 +1044,6 @@ export async function rebalanceCoreSleeve(
       if (!roh || !isStrategy(roh)) continue;
       // Momentum-Wallets laufen über rebalanceMomentumUsers (ganzes Konto).
       if (roh.engine.mode === 'momentum') continue;
-      if (resolveBrokerMode(roh) !== 'paper') continue;
       if (!mayTrade(userDoc.data())) continue;
       // Konto mit Broker? Entscheidet über Zeitpunkt (s. `rebalanceJetzt`) und
       // darüber, welcher der beiden Läufe zuständig ist.
@@ -1043,7 +1058,7 @@ export async function rebalanceCoreSleeve(
       const toreRoh = kontoTore(userDoc, clamped, now);
       /* Die PDT-Bremse gilt hier nicht (Prüfbefund 05.10.): Momentum und
        * Sockel halten über Wochen, ein Kauf hier plant keinen Daytrade. */
-      const tore = toreRoh.einstieg === 'pdt_schutz' ? { ...toreRoh, einstieg: null } : toreRoh;
+      const tore = torFuer(toreRoh, await nurAusstiege(userDoc.id, roh));
       if (tore.handel) {
         logger.info(`Sockel-Rebalancing ${userDoc.id}: übersprungen — ${tore.handel}`);
         continue;

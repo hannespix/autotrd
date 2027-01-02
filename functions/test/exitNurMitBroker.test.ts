@@ -115,6 +115,8 @@ describe('unverändert', () => {
     expect((await handle('sell')).executed).toBe(true);
   });
   it('Echtgeld-Schlüssel hinterlegt, aber verriegelt: alte Papier-Position hängt NICHT fest (Red-Team M2)', async () => {
+    // Das echte Depot führt sie nicht (404) — also schließt das Buch sie.
+    vi.stubGlobal('fetch', async () => ({ ok: false, status: 404, text: async () => '' }));
     konto('paper', { broker: true });
     S.store.set('users/u/private/broker', { keyId: 'AKTEST', secretKey: 'x'.repeat(30), mode: 'live' });
     expect((await handle('sell')).executed).toBe(true);

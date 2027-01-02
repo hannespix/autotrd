@@ -221,7 +221,7 @@ export async function runPulse(now = new Date()): Promise<PulseResult> {
       const verbindungFuerSchutz = async (): Promise<BrokerVerbindung | null> => {
         if (!verbindungGeholt) {
           verbindungGeholt = true;
-          verbindung = await brokerVerbindung(userDoc.id).catch(() => null);
+          verbindung = await brokerVerbindung(userDoc.id, undefined, { ausstieg: true }).catch(() => null);
         }
         return verbindung;
       };

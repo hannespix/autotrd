@@ -47,7 +47,7 @@ describe('Live-Verriegelung sperrt nur Einstiege, nie Exits', () => {
     // ihm starben Stops und Trailing des Live-Kontos. Er darf nicht
     // zurückkehren.
     expect(scan).not.toContain('continue; // Echtgeld-Routing');
-    expect(scan).toMatch(/const liveVerriegelt = resolveBrokerMode\(/);
+    expect(scan).toContain('const liveVerriegelt = await nurAusstiege(uid, strategy);');
   });
 
   it('die Verriegelung sitzt als ERSTER Grund in entrySperre', () => {

@@ -308,7 +308,9 @@ describe('Wächter: die zweite Quelle (routeOrder → executeTrade)', () => {
     const bis = broker.indexOf('strategy,', ab);
     expect(ab).toBeGreaterThan(0);
     const block = broker.slice(ab, bis);
-    expect(block).toContain('restStorniert: routing.restStorniert === true');
+    expect(block).toContain('restStorniert: restTot');
+    // Aus dem Routing — oder bei einer auf den Bestand GEKÜRZTEN, voll gefüllten Echtgeld-Order.
+    expect(broker).toContain('const restTot = routing.restStorniert === true || (gekuerzt && (routing.fillMenge ?? qty) >= qty - 1e-9);');
     // Kein Durchreichen von req.restStorniert an dieser Stelle — der Aufrufer
     // von executeTrade setzt es nie zuverlässig.
     expect(block).not.toContain('req.restStorniert');

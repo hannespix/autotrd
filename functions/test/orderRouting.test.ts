@@ -51,6 +51,8 @@ const { holt, setzt, statsHolt, equityAnzahl } = vi.hoisted(() => ({
   /** Länge der Equity-Serie für die Reife-Messstrecke. */
   equityAnzahl: { wert: 0 },
 }));
+/** Letzter Equity-Stand gegen die Basis von 100.000 $ — offene Verluste zählen zur Reife. */
+const equityStand = { wert: 101_000 };
 vi.mock('firebase-admin/firestore', () => ({
   getFirestore: () => ({
     doc: () => ({ get: holt, set: setzt }),
@@ -58,9 +60,11 @@ vi.mock('firebase-admin/firestore', () => ({
     // die Equity-Serie zählen. Alles andere läuft über `doc` oben.
     collection: () => ({
       doc: () => ({
+        get: async () => ({ get: (f: string) => (f === 'wallet.baseCapital' ? 100_000 : undefined) }),
         collection: (name: string) =>
           name === 'equity'
             ? {
+                orderBy: () => ({ limit: () => ({ get: async () => ({ docs: [{ get: () => equityStand.wert }] }) }) }),
                 count: () => ({
                   get: async () => ({ data: () => ({ count: equityAnzahl.wert }) }),
                 }),

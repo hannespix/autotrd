@@ -1174,6 +1174,12 @@ export interface Position {
    * Fehlend = reine Buch-Position (Normalfall, Altbestand bleibt gültig).
    */
   broker?: boolean;
+  /**
+   * Aus welchem Depot die Stücke stammen, wenn gerade ein ANDERES verbunden
+   * ist (dann `broker: false`). Wird dieses Depot wieder verbunden, ist es
+   * wieder eine Broker-Position (`loeseFremdePositionen`, 02.01.2027).
+   */
+  ausDepot?: string;
   /** Order-Kennung des ÖFFNENDEN Fills beim Broker — Brücke ins Depot. */
   brokerOrderId?: string;
   /**

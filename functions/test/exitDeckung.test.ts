@@ -55,11 +55,11 @@ describe('Quelltext-Wächter: reine Messung, kein Tor', () => {
     expect(block).toContain('const befund = exitDeckung(position.qty, buchSeite, bestand);');
   });
 
-  it('die Messung ändert weder Menge noch Ablauf: kein return, kein Wurf nach außen, kein Zugriff auf qty', () => {
+  it('auf Papier ändert die Messung nichts; mit echtem Geld geht höchstens die gedeckte Menge raus', () => {
     const f = broker.slice(broker.indexOf('export async function executeTrade'));
     const von = f.indexOf('if (schliesst && position?.broker === true) {');
     // Danach kommt der Nachkauf-Zweig (nur eröffnend) — er gehört nicht zur Messung.
-    const bis = f.indexOf('/* Aufstockung einer Broker-Position');
+    const bis = f.indexOf('if (Number.isNaN(gedeckt)) {');
     expect(bis).toBeGreaterThan(von);
     const block = f.slice(von, bis);
     expect(block).not.toMatch(/\breturn\b/);
@@ -67,6 +67,10 @@ describe('Quelltext-Wächter: reine Messung, kein Tor', () => {
     expect(block).not.toContain('throw');
     // ein Lesefehler wird verschluckt
     expect(block).toContain('} catch {');
+    // Der Riegel hängt an `gedeckt`, und das setzt NUR der Echtgeld-Modus.
+    expect(block).toContain("if (verbindung.mode === 'live') gedeckt = befund === 'weniger' ? bestand!.qty : 0;");
+    expect(f.match(/gedeckt = /g)?.length).toBe(2);
+    expect(block).toContain("if (verbindung.mode === 'live') gedeckt = Number.NaN;");
   });
 
   it('fillSync meldet einen nicht buchbaren Rest einer schließenden Order statt ihn zu verschlucken', () => {
