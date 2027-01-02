@@ -115,6 +115,16 @@ describe('positionLevels', () => {
   });
 });
 
+describe('Kurzfrist-Umkehr: die Anzeige verspricht nur, was die Engine tut (02.01.2027)', () => {
+  const risk = { stopLossPct: 2, takeProfitPct: 4, trailingStopPct: 3, atrStopMult: 2, atrTakeMult: 2, maxHoldDays: 5 };
+  const pos = (symbol: string) =>
+    ({ symbol, qty: 1, avgEntry: 100, openedAt: '2026-12-31T14:35:00Z', quelle: 'umkehr', stopLoss: 98, takeProfit: 104, highWater: 110 }) as Position;
+  it('nur die Notbremse — kein Ziel, kein Trailing, auch nicht aus gespeicherten Altleveln', () => {
+    expect(positionLevels(pos('AAPL'), risk)).toMatchObject({ stop: 85, trail: null, trailWartet: false, target: null, stopAtr: false, targetAtr: false });
+    expect(positionLevels(pos('ETH-USD'), risk).stop).toBe(75);
+  });
+});
+
 describe('levelDistPct', () => {
   it('misst beim LONG den Stop nach unten und das Ziel nach oben', () => {
     expect(levelDistPct(95, 100, 'stop', false)).toBeCloseTo(5, 6);

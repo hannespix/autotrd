@@ -160,8 +160,12 @@ for (const theme of THEMES) {
   await seite.goto(BASIS, { waitUntil: 'networkidle' });
   await seite.fill('#email', `audit-${theme}-${process.env.AUDIT_SEED ?? '1'}@example.invalid`);
   await seite.fill('#password', 'Testpasswort123!');
-  await seite.locator('#signupBtn, button:has-text("Registrieren")').first().click();
+  await seite.check('#risikoOk');
+  await seite.locator('#registerBtn').click();
   await seite.waitForTimeout(5000);
+  // Laut scheitern statt still die Anmeldemaske zu prüfen: Das tat dieser Lauf,
+  // seit das Risiko-Häkchen Pflicht ist (02.01.2027).
+  if ((await seite.locator('.card').count()) < 5) throw new Error('Registrierung fehlgeschlagen — es würde nur der Login geprüft');
   // Onboarding-Tour schliessen — ihr Backdrop schluckt sonst jeden Klick.
   await seite.locator('.tour-x, [data-tour="x"]').first().click({ timeout: 3000 }).catch(() => {});
   await seite.waitForTimeout(600);

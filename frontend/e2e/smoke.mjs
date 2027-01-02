@@ -65,7 +65,10 @@ pruefe('Titel', await seite.title(), (t) => t.includes('autotrd'));
 // hält die Prüfung unabhängig von Altzuständen.
 await seite.fill('#email', `smoke-${Date.now()}@example.invalid`).catch(() => {});
 await seite.fill('#password', 'Testpasswort123!').catch(() => {});
-await seite.locator('#signupBtn, button:has-text("Registrieren")').first().click().catch(() => {});
+// Ohne Risiko-Häkchen bleibt die Seite im Login stehen — der Lauf prüfte
+// seitdem nur noch die Anmeldemaske (02.01.2027).
+await seite.check('#risikoOk');
+await seite.locator('#registerBtn').click();
 await seite.waitForTimeout(4000);
 pruefe('Karten nach Login', await seite.locator('.card').count(), (n) => n > 5);
 await seite.screenshot({ path: `${SHOTS}/01-dashboard.png` });

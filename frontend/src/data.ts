@@ -1563,13 +1563,24 @@ export function watchTuneGlobal(cb: (stats: GlobalAxisStats) => void): Unsubscri
   );
 }
 
+/** Was wirklich ausgeführt wurde (Ausschnitt des gebuchten Trades). */
+export interface HandelsErgebnis {
+  qty: number;
+  price: number;
+  pnl?: number | null;
+}
+
 /** Manueller Paper-Trade über das trade-Callable (Preis kommt vom Server). */
 export async function callTrade(input: {
   symbol: string;
   side: 'buy' | 'sell';
   qty?: number;
-}): Promise<void> {
-  await httpsCallable(fns(), 'trade')(input);
+}): Promise<HandelsErgebnis | null> {
+  const r = await httpsCallable(fns(), 'trade')(input);
+  // Der Server liefert den gebuchten Trade zurück — vorher wurde er verworfen,
+  // und die Oberfläche konnte eine Teilausführung nicht zeigen.
+  const trade = (r.data as { trade?: Partial<HandelsErgebnis> } | null)?.trade;
+  return typeof trade?.qty === 'number' && typeof trade.price === 'number' ? (trade as HandelsErgebnis) : null;
 }
 
 /* ── Admin-Verwaltung (Owner 02.08.): Freischalten aus der App ── */

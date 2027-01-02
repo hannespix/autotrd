@@ -19,9 +19,8 @@ import {
   MAX_RISK_PER_TRADE_PCT,
   MIN_EDGE_MULTIPLE,
   NEWS_VETO_WINDOW_SEC,
-  KRYPTO_LIMIT_PUFFER,
-  feeRateForClass,
-  PAPER_FEE_RATE,
+  umkehrBesitz,
+  umkehrParameterFuer,
   adviseStrategy,
   aggregateBars,
   aggregateDailyBars,
@@ -129,6 +128,7 @@ import {
   adminDeleteAccount,
   adminSetKillSwitch,
   callTrade,
+  type HandelsErgebnis,
   leseBestPractice,
   leseLoadouts,
   loadMarketQuotes,
@@ -266,6 +266,7 @@ import {
 import { iBtn, initInfoTips } from './infotips.js';
 import { kiEintragZu, kiZeile } from './kiEinordnung.js';
 import { absageText, absageWeitere } from './absageText.js';
+import { kaufVorschau, knopfZustand, maxStueck, schlussVorschau } from './handelsAnsicht.js';
 import { serverText, setzeSprache, sprachWahl, t, valText } from './i18n.js';
 import { reglerWarnung } from './reglerHinweis.js';
 import { mountLegalFooter } from './legal.js';
@@ -808,7 +809,7 @@ function layout(email: string): string {
           </select>
         </div>
         <div class="tw"><table class="tbl">
-          <thead><tr><th>Zeit</th><th>Sym</th><th>Side</th><th>Qty</th><th>Preis</th><th>P&amp;L</th></tr></thead>
+          <thead><tr><th>Zeit</th><th>Sym</th><th>P&amp;L</th><th>Side</th><th>Qty</th><th>Preis</th></tr></thead>
           <tbody id="jBody"><tr><td colspan="6" class="c-t3">Keine Trades</td></tr></tbody>
         </table></div>
         <div id="jAbs" class="abs-liste" hidden></div>
@@ -821,6 +822,9 @@ function layout(email: string): string {
     </div>
 
     <div class="col-m" id="centerCol">
+      <!-- Nur mobil sichtbar (CSS .depot-zeile): Dort steckt das Portfolio hinter dem Icon rechts oben. -->
+      <button class="depot-zeile" id="depotZeile" title="${t('dz.titel')}"><span>${t('dz.depot')}</span>
+        <b class="mono" id="dzWert">--</b><span class="mono" id="dzPnl"></span><span class="dz-ab" id="dzSeit"></span></button>
       <div class="livebar" id="liveBar"></div>
 
       <div class="card" data-panel="chart"><div class="sect">${t('panel.chartKopf')} <button class="lchip" id="chipChart" title="${t('chart.linkGruppe')}">A</button></div><div class="cbody">
@@ -1010,6 +1014,7 @@ function layout(email: string): string {
       </div></div>
 
       <div class="card" data-panel="positions"><div class="sect">${t('panel.positionenKopf')} <span id="pCount" style="float:right;color:var(--t3)">0 offen</span></div><div class="cbody">
+        <p class="hint" id="pMeldung" role="status" hidden></p>
         <div class="tw"><table class="tbl tbl-karten tbl-kompakt-pos">
           <thead><tr><th>Sym</th><th>Qty</th><th>Eintritt</th><th>Aktuell</th><th>P&amp;L</th><th>%</th><th></th></tr></thead>
           <tbody id="pBody"><tr><td colspan="7" class="c-t3">Keine offenen Positionen</td></tr></tbody>
@@ -1164,6 +1169,8 @@ function layout(email: string): string {
           <div class="mt-row mt-total"><span>${t('lay.gesamt')}</span><span id="mtTotal" class="mono">--</span></div>
           <div class="mt-row"><span>${t('lay.kaufkraftDanach')} ${iBtn('kaufkraft')}</span><span id="mtCash" class="mono">--</span></div>
         </div>
+        <p class="hint" id="mtHalte" hidden></p>
+        <p class="error" id="mtWarn" hidden></p>
         <div class="row">
           <button class="btn btn-g" id="mtBuy">${t('lay.kaufen')}</button>
           <button class="btn btn-r" id="mtSell">${t('lay.verkaufen')}</button>
@@ -4546,6 +4553,8 @@ function symTipAnker(ziel: Element | null): { sym: string; warum?: boolean } | n
   const warumEl = ziel?.closest<HTMLElement>(WARUM_ANKER);
   const warumSym = warumEl?.dataset.warum;
   if (warumSym) return { sym: warumSym, warum: true };
+  // Am Verkaufen-Knopf nie: Der Steckbrief läge genau auf der Rückfrage.
+  if (ziel?.closest('[data-exit]')) return null;
   const el = ziel?.closest<HTMLElement>(SYM_TIP_ANKER);
   const sym = el?.dataset.sym;
   // Der fokussierte Symbol-Sucher gehört dem Tippenden — kein Kärtchen über
@@ -8641,7 +8650,10 @@ async function schliessePositionen(symbole: string[]): Promise<void> {
 /* ── Portfolio (Wallet, Positionen, Trades) ─────────────────────────── */
 
 const money = (n: number | null | undefined): string =>
-  n === null || n === undefined ? '--' : '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // Vorzeichen VOR das Währungszeichen: „-$43.00", nicht „$-43.00".
+  n === null || n === undefined
+    ? '--'
+    : (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** Quote-Listener für Positions-Symbole nachführen (auf-/abbauen). */
 function syncPositionQuotes(): void {
@@ -8715,6 +8727,14 @@ function exitOutlook(p: Position, live: number | undefined): string {
     candidates.push({ label: t('eo.ziel'), dist });
   } else if (lv.targetAtr) {
     parts.push(`${t('eo.ziel')}: <b>${t('eo.atrAdaptiv')}</b>`);
+  }
+
+  // Kurzfrist-Umkehr: Verkauft wird vom Tageslauf, nicht an einer Marke.
+  if (umkehrBesitz(p)) {
+    const u = umkehrParameterFuer(classify(p.symbol));
+    const marke = lv.stop !== null ? levelDistPct(lv.stop, live, 'stop', short) : null;
+    return `${t('eo.umkehrA')} ${u.ausstiegFenster}${t('eo.umkehrB')} ${u.maxTage} ${t('eo.umkehrC')}`
+      + (marke !== null ? ` · ${t('eo.notbremse')} ${t('eo.inAbstand')} <b>${fmt(marke)}</b>` : '');
   }
 
   // Zeitgrenze läuft in Tagen, nicht in Prozent — sie konkurriert deshalb
@@ -8808,6 +8828,16 @@ function renderPortfolio(): void {
       ? `${t('pf.seitSchnittA')} ${datum} (${t('pf.basis')} ${money(basis)}) ${t('pf.seitSchnittB')}`
       : '';
   }
+  $('dzWert').textContent = cash !== null ? money(cash + posValue) : '--';
+  const dzPnl = $('dzPnl');
+  dzPnl.textContent = totalPnl === null
+    ? ''
+    : `${totalPnl >= 0 ? '+' : ''}${money(totalPnl)}${basis > 0 ? ` (${fmtPct((totalPnl / basis) * 100)})` : ''}`;
+  dzPnl.className = `mono ${pnlClass(totalPnl ?? 0)}`;
+  const seitMs = Date.parse(st.wallet?.resetAt ?? '');
+  $('dzSeit').textContent = Number.isFinite(seitMs)
+    ? `${t('dz.seit')} ${new Date(seitMs).toLocaleDateString('de-DE')}`
+    : t('dz.seitStart');
   const closedEl = $('vClosed');
   closedEl.textContent = closedPnl === null ? '--' : money(closedPnl);
   closedEl.className = `smv ${pnlClass(closedPnl ?? 0)}`;
@@ -8822,7 +8852,10 @@ function renderPortfolio(): void {
     ohneKurs > 0
       ? `${t('pf.ohneKursA')} ${ohneKurs} ${t('pf.ohneKursB')} ${st.positions.length} ${t('pf.ohneKursC')}`
       : '';
-  $('vWR').textContent = winRate === null ? '--%' : `${winRate}%`;
+  // Fallzahl dazu: Die Quote gilt für die GELADENEN Abschlüsse, der
+  // Profit-Faktor darunter für mehr — ohne Zahl sah das wie ein Widerspruch aus.
+  $('vWR').textContent = winRate === null ? '--%' : `${winRate}% (${closers.length})`;
+  $('vWR').title = t('pf.winRateFallzahl');
 
   // Positionen-Tabelle
   $('pCount').textContent =
@@ -8848,7 +8881,11 @@ function renderPortfolio(): void {
       <td data-th="${t('tab.eintritt')}">${fmtNum(p.avgEntry)}</td><td data-th="${t('tab.aktuell')}">${live !== undefined ? fmtNum(live) : '--'}</td>
       <td data-th="P&amp;L" class="${pnl !== null ? pnlClass(pnl) : ''}">${pnl !== null ? money(pnl) : '--'}</td>
       <td data-th="%" class="${pct !== null ? pnlClass(pct) : ''}">${pct !== null ? fmtPct(pct) : '--'}</td>
-      <td class="pos-act"><button class="hbtn" data-exit style="color:var(--rd)">${short ? 'Cover' : 'Exit'}</button></td>`;
+      <td class="pos-act"><button class="hbtn" data-exit style="color:var(--rd)">${
+        posAktion?.sym !== p.symbol || posAktion.art === 'fehler'
+          ? t(short ? 'px.eindecken' : 'px.verkaufen')
+          : t(posAktion.art === 'laeuft' ? 'px.laeuft' : 'px.bestaetigen')
+      }</button></td>`;
     const symTd = tr.querySelector('td')!;
     // Task 23: Symbol → Detailblatt (dort „Im Chart öffnen"); vorher holte
     // der Klick die Position direkt ins Chart (04.08.) — das ist jetzt der
@@ -8866,9 +8903,23 @@ function renderPortfolio(): void {
       // Short schließt per KAUF (Eindecken), Long per Verkauf — beides OHNE
       // Menge, der Server schließt die ganze Position (Audit-Befund 11.08.,
       // Begründung bei `positionSchliessen`).
-      void positionSchliessen(p.symbol, short ? 'buy' : 'sell');
+      positionExit(p, live);
     });
     body.appendChild(tr);
+    /* Rückfrage und Fehler stehen AN der Position (02.01.2027): Bis dahin
+     * verkaufte ein Tipp sofort alles, und eine Ablehnung landete in der
+     * Trade-Karte — am Handy in der zugeklappten Seitenleiste. */
+    if (posAktion?.sym === p.symbol && posAktion.text) {
+      const hinweis = document.createElement('tr');
+      hinweis.className = 'pos-sub pos-frage';
+      const td = document.createElement('td');
+      td.colSpan = 7;
+      td.textContent = posAktion.text;
+      td.setAttribute('role', posAktion.art === 'fehler' ? 'alert' : 'status');
+      if (posAktion.art === 'fehler') td.classList.add('c-rd');
+      hinweis.appendChild(td);
+      body.appendChild(hinweis);
+    }
     // Exit-Transparenz (Owner-Queue): Abstände zu Stop/Trailing/Ziel + der
     // nächste Kandidat — damit sichtbar ist, WARUM die Engine (nicht) verkauft
     const outlook = exitOutlook(p, live);
@@ -8880,6 +8931,7 @@ function renderPortfolio(): void {
     }
   }
 
+  mtRecompute();
   schmueckeAvatare();
   renderJournal();
   // Nur nachziehen, wenn die Ansicht offen ist: Sechs Diagramme bei jedem
@@ -9022,9 +9074,9 @@ function renderJournal(): void {
       switch (sj.idx) {
         case 0: return x.executedAt;
         case 1: return x.symbol;
-        case 2: return x.side;
-        case 3: return x.qty;
-        case 4: return x.price;
+        case 3: return x.side;
+        case 4: return x.qty;
+        case 5: return x.price;
         default: return x.pnl ?? null; // offene Trades ohne P&L ⇒ ans Ende
       }
     };
@@ -9091,9 +9143,11 @@ function renderJournal(): void {
     });
     const ri = tradeRichtung(t);
     tr.innerHTML = `<td>${time}</td><td style="color:var(--t1)"></td>
+      <td class="${t.pnl !== undefined ? pnlClass(t.pnl) : ''}">${t.pnl !== undefined ? money(t.pnl) : '—'}</td>
       <td><span class="stag ${ri.klasse}" title="${escText(ri.titel)}" aria-label="${escText(ri.titel)}">${ri.pfeil} ${escText(ri.text)}</span></td>
-      <td>${t.qty}</td><td>${fmtNum(t.price)}</td>
-      <td class="${t.pnl !== undefined ? pnlClass(t.pnl) : ''}">${t.pnl !== undefined ? money(t.pnl) : '—'}</td>`;
+      <td>${t.qty}</td><td>${fmtNum(t.price)}</td>`;
+    // P&L steht an dritter Stelle (02.01.2027): Ganz rechts war es in der
+    // schmalen Seitenspalte abgeschnitten — auf Handy UND Desktop.
     const symZelle = tr.querySelectorAll('td')[1]!;
     symZelle.innerHTML = symbolEtikett(t.symbol, false); // Task 23: Symbol → Detailblatt, Rest der Zeile → Journal
     if (t.source === 'engine') symZelle.appendChild(document.createTextNode(' · Auto'));
@@ -9529,6 +9583,11 @@ const EXIT_LABELS: Record<string, string> = {
   // Drift-Paket 08.10.: ein Exit, dessen Fill erst der Nachlauf gebucht hat.
   exit_nachlauf: t('an.exitNachlauf'),
   fill_sync: t('an.fillSync'),
+  umkehr_erholt: t('uk.grundErholt'),
+  umkehr_frist: t('uk.grundFrist'),
+  core_rebalance: t('an.sockelTausch'),
+  core_aufloesung: t('an.sockelTausch'),
+  momentum_rebalance: t('an.sockelTausch'),
 };
 
 /* ── Portfolio-Kennzahlen (M12): Stats-Doc + Equity-Sparkline ──────────────
@@ -10657,6 +10716,11 @@ const EXIT_LABEL: Record<string, string> = {
   // Drift-Paket 08.10.: ein Exit, dessen Fill erst der Nachlauf gebucht hat.
   exit_nachlauf: t('an.exitNachlauf'),
   fill_sync: t('an.fillSync'),
+  umkehr_erholt: t('uk.grundErholt'),
+  umkehr_frist: t('uk.grundFrist'),
+  core_rebalance: t('an.sockelTausch'),
+  core_aufloesung: t('an.sockelTausch'),
+  momentum_rebalance: t('an.sockelTausch'),
 };
 
 /**
@@ -11473,32 +11537,77 @@ function wireTradeJournal(uid: string): void {
  * Menge. Diese Funktion ist dieselbe Regel für den Einzelfall.
  */
 async function positionSchliessen(symbol: string, side: 'buy' | 'sell'): Promise<void> {
-  const hint = $('mtHint');
-  hint.textContent = t('mtr.sendeOrder');
+  posAktionSetzen({ sym: symbol, art: 'laeuft', text: t('mtr.sendeOrder') });
+  const meldung = $('pMeldung');
+  meldung.hidden = true;
   try {
-    await callTrade({ symbol, side });
-    hint.textContent = `${t('mtr.positionGeschlossen')}: ${symbol} — ${t('mtr.inklGebuehren')}`;
+    const trade = await callTrade({ symbol, side });
+    posAktionSetzen(null);
+    meldung.textContent = handelsMeldung(symbol, side, trade);
+    meldung.hidden = false;
   } catch (e) {
-    hint.textContent = serverText(e) || t('mtr.orderFehlgeschlagen');
+    posAktionSetzen({ sym: symbol, art: 'fehler', text: serverText(e) || t('mtr.orderFehlgeschlagen') });
   }
 }
 
+/** Rückfrage, laufender Verkauf oder Fehler — immer nur für EINE Position. */
+let posAktion: { sym: string; art: 'frage' | 'laeuft' | 'fehler'; text: string; timer?: number } | null = null;
+
+function posAktionSetzen(neu: typeof posAktion): void {
+  if (posAktion?.timer !== undefined) window.clearTimeout(posAktion.timer);
+  posAktion = neu;
+  renderPortfolio();
+}
+
+/** Erster Tipp fragt nach, zweiter verkauft. Nach 6 s ist die Frage wieder weg. */
+function positionExit(p: Position, live: number | undefined): void {
+  if (posAktion?.art === 'laeuft') return;
+  versteckeSymbolTip();
+  if (posAktion?.sym === p.symbol && posAktion.art === 'frage') {
+    void positionSchliessen(p.symbol, p.side === 'short' ? 'buy' : 'sell');
+    return;
+  }
+  const v = live !== undefined && live > 0 ? schlussVorschau(p, live) : null;
+  const was = `${p.side === 'short' ? t('px.frageShort') : t('px.frageLong')} ${p.qty} ${p.symbol}`;
+  const text = v
+    ? `${was}: ${t('px.fuerCa')} ${money(v.betrag)}, ${t('px.ergebnisCa')} ${money(v.ergebnis)}. ${t('px.nochmal')}`
+    : `${was}. ${t('px.ohneKurs')} ${t('px.nochmal')}`;
+  posAktionSetzen({
+    sym: p.symbol,
+    art: 'frage',
+    text,
+    timer: window.setTimeout(() => { if (posAktion?.art === 'frage') posAktionSetzen(null); }, 6000),
+  });
+}
+
+/** „5 AAPL zu 271.16 verkauft · Ergebnis -$43.68" — was wirklich ausgeführt wurde. */
+function handelsMeldung(symbol: string, side: 'buy' | 'sell', trade: HandelsErgebnis | null): string {
+  const wort = side === 'buy' ? t('mtr.gekauft') : t('mtr.verkauft');
+  if (!trade) return `${wort}: ${symbol} — ${t('mtr.inklGebuehren')}`;
+  const ergebnis = typeof trade.pnl === 'number' ? ` · ${t('px.ergebnis')} ${money(trade.pnl)}` : '';
+  return `${wort}: ${trade.qty} ${symbol} ${t('px.zu')} ${fmtNum(trade.price)}${ergebnis}`;
+}
+
+/** Eine Order zur Zeit: Ein Krypto-Kauf wartet bis zu ~12 s auf den Fill —
+ *  ein zweiter Klick in der nächsten Minute wäre eine ZWEITE Order. */
+let mtOrderLaeuft = false;
+
 async function manualTrade(symbol: string, side: 'buy' | 'sell'): Promise<void> {
+  if (mtOrderLaeuft) return;
+  mtOrderLaeuft = true;
   const hint = $('mtHint');
-  const knoepfe = [$('mtBuy'), $('mtSell')] as HTMLButtonElement[];
-  // Eine Order zur Zeit: Ein Krypto-Kauf wartet bis zu ~12 s auf den Fill —
-  // ein zweiter Klick in der nächsten Minute wäre eine ZWEITE Order.
-  if (knoepfe.some((b) => b.disabled)) return;
-  for (const b of knoepfe) b.disabled = true;
   hint.textContent = t('mtr.sendeOrder');
+  mtRecompute();
   try {
     const qty = eingabeStueckzahl(($('mQty') as HTMLInputElement).value);
-    await callTrade({ symbol, side, ...(side === 'buy' ? { qty } : {}) });
-    hint.textContent = `${side === 'buy' ? t('mtr.gekauft') : t('mtr.verkauft')}: ${symbol} — ${t('mtr.inklGebuehren')}`;
+    const schliesst = gehalten(symbol)?.side === 'short';
+    const trade = await callTrade({ symbol, side, ...(side === 'buy' && !schliesst ? { qty } : {}) });
+    hint.textContent = handelsMeldung(symbol, side, trade);
   } catch (e) {
     hint.textContent = serverText(e) || t('mtr.orderFehlgeschlagen');
   } finally {
-    for (const b of knoepfe) b.disabled = false;
+    mtOrderLaeuft = false;
+    mtRecompute();
   }
 }
 
@@ -11515,41 +11624,59 @@ const mtState: {
 function mtDisarm(): void {
   if (mtState.arm !== null) window.clearTimeout(mtState.arm.timer);
   mtState.arm = null;
-  $('mtBuy').textContent = t('lay.kaufen');
-  $('mtSell').textContent = t('lay.verkaufen');
+  mtRecompute();
 }
 
-/** Summen + Kaufkraft live nachrechnen (gleiche Konditionen wie der Server). */
+/** Offene Position — NICHT `posFuerSymbol`: die hängt am Chart-Schalter „Positionen zeigen". */
+const gehalten = (sym: string | null): Position | undefined => st?.positions.find((p) => p.symbol === sym);
+
+/** Summen, Kaufkraft und Knöpfe — dieselben Sätze wie der Server. */
 function mtRecompute(): void {
+  const sym = mtState.sym;
+  const pos = gehalten(sym);
   const qty = eingabeStueckzahl(($('mQty') as HTMLInputElement).value);
-  const price = mtState.price;
+  const price = mtState.price !== null && mtState.price > 0 ? mtState.price : null;
   const balance = st?.wallet?.paperBalance ?? null;
-  const fmt = (v: number): string => money(v);
-  if (price === null || price <= 0) {
-    for (const id of ['mtSub', 'mtFee', 'mtTotal', 'mtCash']) $(id).textContent = '--';
-    return;
-  }
-  const sub = qty * price;
-  const fee = sub * PAPER_FEE_RATE;
-  const total = sub + fee;
-  $('mtSub').textContent = fmt(sub);
-  $('mtFee').textContent = fmt(fee);
-  $('mtTotal').textContent = fmt(total);
+  const kauf = sym !== null && price !== null ? kaufVorschau(sym, qty, price) : null;
+  $('mtSub').textContent = kauf ? money(kauf.zwischensumme) : '--';
+  $('mtFee').textContent = kauf ? money(kauf.gebuehr) : '--';
+  $('mtTotal').textContent = kauf ? money(kauf.gesamt) : '--';
   const cashEl = $('mtCash');
-  if (balance === null) {
-    cashEl.textContent = '--';
-  } else {
-    const after = balance - total;
-    cashEl.textContent = fmt(after);
-    cashEl.className = `mono ${after < 0 ? 'c-rd' : ''}`;
+  const danach = kauf && balance !== null ? balance - kauf.gesamt : null;
+  cashEl.textContent = danach === null ? '--' : money(danach);
+  cashEl.className = `mono ${danach !== null && danach < 0 ? 'c-rd' : ''}`;
+
+  // Bestand: was „Verkaufen" bzw. „Short schließen" wirklich bringt.
+  const halte = $('mtHalte');
+  halte.hidden = pos === undefined;
+  if (pos) {
+    const v = price !== null ? schlussVorschau(pos, price) : null;
+    halte.textContent = `${t(pos.side === 'short' ? 'mtr.halteShort' : 'mtr.halteLong')} ${pos.qty} ${pos.symbol}. ${t('mtr.schliesstAlles')}`
+      + (v ? ` ${t('px.fuerCa')} ${money(v.betrag)}, ${t('px.ergebnisCa')} ${money(v.ergebnis)}.` : '');
+  }
+
+  const k = knopfZustand(pos, kauf, balance, st?.strategy.signals.allowShort === true);
+  const buy = $('mtBuy') as HTMLButtonElement;
+  const sell = $('mtSell') as HTMLButtonElement;
+  buy.disabled = mtOrderLaeuft || !k.kaufenAn;
+  sell.disabled = mtOrderLaeuft || !k.verkaufenAn;
+  sell.title = k.verkaufenAn ? '' : t('mtr.nichtsZuVerkaufen');
+  const warn = $('mtWarn');
+  warn.hidden = k.grund === null;
+  warn.textContent = k.grund === 'guthaben' ? t('mtr.guthabenReichtNicht') : '';
+  if (mtState.arm === null) {
+    buy.textContent = t(k.kaufen === 'eindecken' ? 'mtr.shortSchliessen' : 'lay.kaufen');
+    sell.textContent = t('lay.verkaufen');
   }
 }
 
 /** Symbol wählen: Live-Kurs, Tages-%, RSI/MACD/Signal des Symbols abonnieren. */
 function mtSelect(sym: string): void {
-  mtDisarm();
+  // Eine Meldung gehört zu IHREM Symbol — der SPY-Fehler stand sonst unter AAPL.
+  if (mtState.sym !== sym && !mtOrderLaeuft) $('mtHint').textContent = t('lay.paperAusfuehrung');
   mtState.sym = sym;
   mtState.price = null;
+  mtDisarm();
   ($('mSym') as HTMLInputElement).value = sym;
   ($('mSym') as HTMLInputElement).dataset.sym = sym; // Anker für den Steckbrief (21:4x)
   $('mSymList').hidden = true;
@@ -11632,12 +11759,7 @@ function wireManualTrade(): void {
     const price = mtState.price;
     const balance = st?.wallet?.paperBalance ?? 0;
     if (price === null || price <= 0) return;
-    // Krypto-Käufe gehen mit Preis-Puffer raus und kosten die Klassengebühr —
-    // ohne beides in „Max" reichte die Deckung im schlechtesten Fall nicht.
-    const klasse = mtState.sym !== null ? classify(mtState.sym) : undefined;
-    const puffer = klasse === 'crypto' ? KRYPTO_LIMIT_PUFFER : 0;
-    const max = Math.floor(balance / (price * (1 + puffer) * (1 + feeRateForClass(klasse))));
-    ($('mQty') as HTMLInputElement).value = String(Math.max(1, max));
+    ($('mQty') as HTMLInputElement).value = String(Math.max(1, maxStueck(mtState.sym ?? '', balance, price)));
     mtDisarm();
     mtRecompute();
   });
@@ -11651,11 +11773,14 @@ function wireManualTrade(): void {
     }
     mtDisarm();
     const qty = eingabeStueckzahl(($('mQty') as HTMLInputElement).value);
-    const total = mtState.price !== null ? money(qty * mtState.price * (1 + PAPER_FEE_RATE)) : '';
+    const pos = gehalten(sym);
+    const total = mtState.price !== null ? money(kaufVorschau(sym, qty, mtState.price).gesamt) : '';
     $(side === 'buy' ? 'mtBuy' : 'mtSell').textContent =
-      side === 'buy'
+      side === 'buy' && pos?.side === 'short'
+        ? `✓ ${t('mtr.shortSchliessen')}: ${pos.qty} ${sym} — ${t('mtr.bestaetigen')}`
+      : side === 'buy'
         ? `✓ ${qty} × ${sym}${total ? ` ${t('mtr.fuer')} ${total}` : ''} — ${t('mtr.bestaetigen')}`
-        : `✓ ${t('mtr.positionVerkaufen')} ${sym} ${t('mtr.komplettVerkaufen')} — ${t('mtr.bestaetigen')}`;
+        : `✓ ${pos ? `${pos.qty} ${sym}` : `${qty} ${sym} (Short)`} ${t('mtr.jetztVerkaufen')} — ${t('mtr.bestaetigen')}`;
     // 6 s Bedenkzeit, dann entschärfen — verhindert versehentliche Doppelklicks
     mtState.arm = { side, timer: window.setTimeout(mtDisarm, 6000) };
   };
@@ -11674,6 +11799,9 @@ function updateClock(): void {
   const [h, m] = et.split(':').map(Number);
   const mins = (h ?? 0) * 60 + (m ?? 0);
   for (const id of ['phPre', 'phMain', 'phAft']) $(id).classList.remove('active');
+  // Samstag und Sonntag gibt es keine Phase — vorher stand dort „Pre-Mkt".
+  const tag = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short' });
+  if (tag === 'Sat' || tag === 'Sun') return;
   if (mins >= 570 && mins < 960) $('phMain').classList.add('active');
   else if (mins >= 240 && mins < 570) $('phPre').classList.add('active');
   else $('phAft').classList.add('active');
@@ -12339,6 +12467,7 @@ export function mountDashboard(root: HTMLElement, uid: string, email: string): v
     if (name && name in MODAL_IDS) closeModal(name as ModalName);
   }, { signal: docListenerSignal() });
   $('burgL').addEventListener('click', () => { $('leftCol').classList.toggle('show'); $('olv').classList.toggle('show'); });
+  $('depotZeile').addEventListener('click', () => $('burgR').click());
   $('burgR').addEventListener('click', () => { $('rightCol').classList.toggle('show'); $('olv').classList.toggle('show'); });
   // Desktop-Sidebars ein-/ausblendbar (Taschenmesser Teil 1) — persistiert
   const sbState = ((): { l?: boolean; r?: boolean } => {
