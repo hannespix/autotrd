@@ -63,4 +63,5 @@ await gfetch(`${doc}?${mask}&currentDocument.exists=true`, {
 });
 
 // UID nur gekürzt ins Log — das Log ist repo-öffentlich einsehbar.
-console.log(`admin=true gesetzt: ${email} (${uid.slice(0, 6)}…)`);
+// Ohne Adresse und uid: Das Job-Log ist öffentlich.
+console.log('admin=true gesetzt.');

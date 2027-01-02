@@ -8,7 +8,11 @@
  *
  * ── Ablage ───────────────────────────────────────────────────────────────
  *
- *   meta/brokerBindungen  { <fingerabdruck>: { uid, at, mode } }
+ *   admin/brokerBindungen  { depots: { <fingerabdruck>: { uid, at, mode } } }
+ *
+ * `admin/**` ist für Clients gesperrt. Bis 02.01.2027 lag das Dokument unter
+ * `meta/**` — und das ist öffentlich lesbar: Jeder konnte abrufen, welche
+ * Kennungen ein Depot verbunden haben und ob es Echtgeld ist.
  *
  * EIN Dokument mit einer Map statt einer Sammlung: Der laufende Scan liest
  * es einmal je Lauf und nicht einmal je Konto. Bei sechs Konten sind das
@@ -47,11 +51,49 @@ export function fingerabdruck(kontoId: string | null | undefined, mode: string):
   return createHash('sha256').update(`${mode}:${id}`).digest('hex').slice(0, 32);
 }
 
-const REF = 'meta/brokerBindungen';
+const REF = 'admin/brokerBindungen';
+/** Alter, öffentlich lesbarer Ort — wird beim ersten Zugriff geräumt. */
+const REF_ALT = 'meta/brokerBindungen';
+
+/** Je Instanz nur einmal prüfen, sobald der alte Ort nachweislich leer ist. */
+let altGeraeumt = false;
+
+/** Nur für Tests: Instanz-Gedächtnis zurücksetzen. */
+export function vergissUmzug(): void {
+  altGeraeumt = false;
+}
+
+/**
+ * Umzug vom öffentlichen an den gesperrten Ort — idempotent, in EINER
+ * Transaktion: Entweder stehen die Bindungen am neuen Ort und der alte ist
+ * weg, oder es hat sich nichts geändert. Ein schon vorhandener Eintrag am
+ * neuen Ort gewinnt.
+ *
+ * Wirft bei Fehlern: Wer danach eine Bindung SCHREIBT, darf nicht an den
+ * alten vorbei entscheiden — sonst wäre ein belegtes Depot scheinbar frei.
+ */
+async function raeumeAltenOrt(): Promise<void> {
+  if (altGeraeumt) return;
+  const db = getFirestore();
+  const altRef = db.doc(REF_ALT);
+  const neuRef = db.doc(REF);
+  await db.runTransaction(async (tx) => {
+    const [alt, neu] = [await tx.get(altRef), await tx.get(neuRef)];
+    if (!alt.exists) return;
+    const depots = {
+      ...((alt.get('depots') as Record<string, Bindung> | undefined) ?? {}),
+      ...((neu.get('depots') as Record<string, Bindung> | undefined) ?? {}),
+    };
+    tx.set(neuRef, { depots, updatedAt: new Date().toISOString() });
+    tx.delete(altRef);
+  });
+  altGeraeumt = true;
+}
 
 /** Alle Bindungen — ein Read. */
 export async function leseBindungen(): Promise<Record<string, Bindung>> {
   try {
+    await raeumeAltenOrt();
     const snap = await getFirestore().doc(REF).get();
     return (snap.get('depots') as Record<string, Bindung> | undefined) ?? {};
   } catch (err) {
@@ -95,6 +137,7 @@ export async function bindeDepot(
 ): Promise<BindungsBefund> {
   const fp = fingerabdruck(kontoId, mode);
   if (!fp) return { ok: true, zustand: 'frei' };
+  await raeumeAltenOrt();
   const db = getFirestore();
   const ref = db.doc(REF);
   return db.runTransaction(async (tx) => {
@@ -125,6 +168,7 @@ export async function loeseDepot(
 ): Promise<void> {
   const fp = fingerabdruck(kontoId, mode);
   if (!fp) return;
+  await raeumeAltenOrt().catch((err: unknown) => logger.warn('Depot-Bindungen: Umzug gescheitert', err));
   const db = getFirestore();
   const ref = db.doc(REF);
   await db
