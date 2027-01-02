@@ -582,7 +582,9 @@ export const adoptBroker = onCall(CALLABLE_OPTS, async (request): Promise<AdoptE
 
   ops.push((b) => b.update(userRef, {
     'wallet.paperBalance': cashRund,
-    'wallet.baseCapital': basisKapital,
+    // Ohne Wirkung bleibt auch die Basis stehen: Viele kleine „nichts bewegt"
+    // unter der Toleranz verschöben sie sonst Stück für Stück ohne Zäsur.
+    ...(ohneWirkung ? {} : { 'wallet.baseCapital': basisKapital }),
     'wallet.updatedAt': now,
     /* Übernahme = MARKIERTER Schnitt (Audit 13.08., K-5c/B-3). Sie stempelt
      * die Kapitalbasis neu — das ist dieselbe Messzäsur wie ein Reset, nur
@@ -688,7 +690,7 @@ export const adoptBroker = onCall(CALLABLE_OPTS, async (request): Promise<AdoptE
     brokerEquity: Math.round(konto.equity * 100) / 100,
     shortMargin: Math.round(shortMargin * 100) / 100,
     buchCash: cashRund,
-    baseCapital: basisKapital,
+    baseCapital: ohneWirkung && typeof alteBasis === 'number' ? alteBasis : basisKapital,
     positionen: brokerPositionen.length,
     tradesImportiert: importiert,
     equityTageGeschnitten: geschnitteneTage,

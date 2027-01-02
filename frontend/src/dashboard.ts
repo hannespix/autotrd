@@ -5148,7 +5148,9 @@ function wireHistorie(): void {
   if (auf && auf.dataset.wired !== '1') {
     auf.dataset.wired = '1';
     auf.addEventListener('click', () => {
-      renderAnalytics(); // frisch rechnen, nicht den Stand vom letzten Öffnen zeigen
+      // Frisch rechnen UND nachladen: Sonst stand hier „30 Tage" über den
+      // zuletzt geladenen 50 Buchungen, bis jemand den Zeitraum antippte.
+      if (st) void waehleZeitraum(st.anZeitraum);
       renderSeitenAuswahl();
       renderSharePreview();
       $('anModal').classList.add('show');

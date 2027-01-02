@@ -293,8 +293,8 @@ describe('Quelltext-Wächter: die Verdrahtung', () => {
   it('M4/N1: der Vermerk trägt Entscheidungskurs, Statistik-Kennung und Signal-Kontext; die Nachbuchung reicht sie durch', () => {
     expect(broker).toContain('kurs: req.price,');
     const f = broker.slice(broker.indexOf('export async function bucheOffeneOrders'));
-    expect(f).toContain('price: eroeffnend && zahl(d.kurs) > 0 ? zahl(d.kurs) : stand.filledAvgPreis,');
-    expect(f).toContain('fillPreis: stand.filledAvgPreis,');
+    expect(f).toContain('price: eroeffnend && zahl(d.kurs) > 0 ? zahl(d.kurs) : tranche,');
+    expect(f).toContain('fillPreis: tranche,');
     expect(f).toContain('...(eroeffnend && d.bucket ? { bucket: d.bucket } : {}),');
     expect(f).toContain('...(eroeffnend && d.signalContext ? { signalContext: d.signalContext } : {}),');
   });

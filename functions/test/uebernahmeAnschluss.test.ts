@@ -52,7 +52,7 @@ describe('adoptBroker: Schnitt nur bei Wirkung (Quelltext-Wächter)', () => {
     // Cash und Basis folgen dem Broker in jedem Fall; sonst bliebe das Buch
     // falsch, nur um die Messstrecke zu retten.
     expect(quelle).toContain("'wallet.paperBalance': cashRund,");
-    expect(quelle).toContain("'wallet.baseCapital': basisKapital,");
+    expect(quelle).toContain("...(ohneWirkung ? {} : { 'wallet.baseCapital': basisKapital }),");
   });
 
   it('die Antwort sagt dem Nutzer, ob geschnitten wurde', () => {

@@ -50,6 +50,7 @@ import {
   alpacaOrderPerClientId,
   alpacaOrderStornieren,
   alpacaOrdersOffen,
+  alpacaPosition,
   clientOrderId,
   warteAufFill,
   type AlpacaAsset,
@@ -485,6 +486,16 @@ export async function eigeneOffeneOrder(
   }
 }
 
+/** Endgültig tot — bewusst ohne `replaced`: Dort lebt eine Nachfolge-Order. */
+const ORDER_TOT: ReadonlySet<string> = new Set(['canceled', 'expired', 'rejected']);
+/**
+ * Abstand vor dem n-ten neuen Versuch eines Ausstiegs (Minuten seit dem Ende
+ * der letzten Order). Der erste kommt sofort; lehnt der Broker dauernd ab,
+ * werden es wenige am Tag statt einer je Minute. Die Nummern zählen je
+ * UTC-Tag neu — ein Ausstieg ist damit nie für immer blockiert.
+ */
+export const EXIT_WIEDERHOLUNG_RUHE_MIN: readonly number[] = [0, 5, 15, 60, 120, 240];
+
 /**
  * Eine Order beim Broker platzieren und auf die Ausführung warten.
  *
@@ -563,6 +574,8 @@ export async function routeOrder(
      * nur vom Aufrufer zu setzen, der die Einmaligkeit garantiert.
      */
     restStehenLassen?: boolean;
+    /** Nummer des Versuchs, wenn frühere Ausstiegs-Orders tot sind (setzt nur `routeOrder` selbst). */
+    wiederholung?: number;
   },
   fetchImpl: typeof fetch = fetch,
   warteOpts: { versuche?: number; pauseMs?: number } = {},
@@ -594,7 +607,9 @@ export async function routeOrder(
     auftrag.symbol,
     auftrag.side,
     auftrag.qty,
-    auftrag.laufId,
+    (auftrag.wiederholung ?? 0) > 0
+      ? `${auftrag.laufId}-n${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${auftrag.wiederholung}`
+      : auftrag.laufId,
   );
 
   try {
@@ -970,6 +985,28 @@ export async function routeOrder(
             };
           }
           return { ausgefuehrt: false, grund: 'kein_fill' };
+        }
+        /* Tote Ausstiegs-Order ohne einen einzigen Fill (Red-Team 02.01.2027):
+         * Die Kennung eines Exits hängt an der Position, damit eine laufende
+         * Order nie verdoppelt wird. Ist sie aber gestorben, blockierte sie
+         * JEDEN weiteren Ausstieg derselben Menge — für immer. Nachweislich tot
+         * und nichts verkauft heißt: neu senden, unter der nächsten Nummer.
+         * Auch die ist für parallele Läufe dieselbe, doppelt verkauft wird nie.
+         * Vorher der Bestand beim Broker: Hat der Inhaber die Order storniert
+         * und selbst verkauft, wäre der neue Verkauf ein Leerverkauf. */
+        if (auftrag.schliessend === true && alt && ORDER_TOT.has(alt.status) && !(alt.filledQty > 0)) {
+          const n = auftrag.wiederholung ?? 0;
+          const ruhe = EXIT_WIEDERHOLUNG_RUHE_MIN[n];
+          if (ruhe === undefined) {
+            logger.error(`routeOrder ${auftrag.symbol}: Ausstieg heute ${n}-mal ohne Fill beendet (zuletzt ${alt.status}) — nächster Versuch morgen, bitte prüfen`);
+          } else if (!(Date.now() - Date.parse(alt.geaendertAm ?? '') < ruhe * 60_000)) {
+            const bestand = await alpacaPosition(verbindung.mode, auftrag.symbol, verbindung.schluessel, fetchImpl);
+            if (bestand !== null && bestand.seite === (auftrag.side === 'sell' ? 'long' : 'short')) {
+              logger.warn(`routeOrder ${auftrag.symbol}: frühere Ausstiegs-Order ${alt.status} ohne Fill — neuer Versuch ${n + 1}`);
+              return await routeOrder(verbindung, { ...auftrag, wiederholung: n + 1 }, fetchImpl, warteOpts);
+            }
+            logger.error(`routeOrder ${auftrag.symbol}: Ausstieg nicht neu gesendet — der Broker hält die Position nicht (mehr)`);
+          }
         }
         // Ur-Order tot ohne Fill (canceled/expired/rejected): nichts zu
         // buchen. Der Grund benennt es, damit das Log nicht „Fehler" sagt,

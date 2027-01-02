@@ -368,7 +368,7 @@ export const DE = {
   'share.ctaF4': 'Jede Zahl nachvollziehbar — bis zum Steuer-Export',
   'share.ctaLos': 'Kostenlos im Browser ausprobieren',
   'sh.karte': 'Karte',
-  'sh.alleLaden': 'Alle laden',
+  'sh.alleLaden': 'Alle Bilder speichern',
   'sh.keineSeiten': 'Keine Seite ausgewählt — wähle oben mindestens eine aus.',
   'sh.seitenTitel': 'Seiten',
   'sh.seitenHilfe':
@@ -2367,7 +2367,7 @@ export const EN: Partial<Record<TextSchluessel, string>> = {
   'share.ctaF4': 'Every number traceable — down to the tax export',
   'share.ctaLos': 'Try it free in your browser',
   'sh.karte': 'Card',
-  'sh.alleLaden': 'Download all',
+  'sh.alleLaden': 'Save all images',
   'sh.keineSeiten': 'No page selected — pick at least one above.',
   'sh.seitenTitel': 'Pages',
   'sh.seitenHilfe':

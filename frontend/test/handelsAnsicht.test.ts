@@ -55,6 +55,10 @@ describe('knopfZustand — was nichts bewirken kann, ist aus', () => {
 });
 
 describe('angeschlossen', () => {
+  it('die Handelsanalyse lädt beim Öffnen den gewählten Zeitraum nach, statt nur das Geladene zu beschriften', () => {
+    const klick = dashboard.slice(dashboard.indexOf("auf.addEventListener('click'"), dashboard.indexOf("$('anModal').classList.add('show');"));
+    expect(klick).toContain('void waehleZeitraum(st.anZeitraum);');
+  });
   it('der Verkaufen-Knopf der Positionstabelle fragt nach, Meldungen stehen an der Position', () => {
     expect(dashboard).toContain('positionExit(p, live);');
     expect(dashboard).toMatch(/posAktion\.art === 'frage'\) \{\s+void positionSchliessen\(/);

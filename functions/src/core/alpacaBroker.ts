@@ -1049,6 +1049,7 @@ export async function alpacaOrderPerClientId(
     clientOrderId: String(d['client_order_id'] ?? clientOrderId),
     side: String(d['side'] ?? '') === 'sell' ? 'sell' : 'buy',
     typ: String(d['type'] ?? ''),
+    geaendertAm: String(d['updated_at'] ?? d['canceled_at'] ?? d['expired_at'] ?? ''),
   };
 }
 
