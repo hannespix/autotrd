@@ -58,6 +58,7 @@ import {
   eigeneOffeneOrder,
   routeOrder,
   type OffeneOrderVermerk,
+  verbindungUnlesbar,
 } from './orderRouting.js';
 import { schutzAnlegen, schutzAufheben } from './schutzStop.js';
 import { clampStrategyRisk } from './rulesTrading.js';
@@ -1206,7 +1207,35 @@ export async function executeTrade(
   laufId: string,
 ): Promise<TradeResult> {
   const verbindung = await brokerVerbindung(req.uid);
-  if (!verbindung) return executePaperTrade(req, strategy);
+  if (!verbindung) {
+    /* Nie nur im Buch handeln, wenn der Broker bloß gerade nicht LESBAR ist
+     * (Prüfbefund 02.01.2027). Bis dahin buchte jedes `null` den Auftrag
+     * direkt ins Buch: Ein Lesefehler im Stop-Moment schloss die Position im
+     * Buch, beim Broker lag sie weiter — ohne Stop, ohne Exit, ohne dass es
+     * jemand merkte.
+     *
+     * Der Ausstieg ist damit nicht gesperrt, sondern VERTAGT: Die Position
+     * bleibt im Buch, Puls und Scan versuchen es im nächsten Lauf wieder,
+     * und ein Schutz-Stop beim Broker steht weiter.
+     *
+     * Bewusst NICHT für „hinterlegt, aber verriegelt" (Echtgeld-Schlüssel
+     * ohne Freigabe): Dort liegen auch alte Papier-Positionen mit
+     * `broker: true`, die es im neuen Depot gar nicht gibt — sie hingen für
+     * immer fest (Red-Team 02.01., M2). Das gehört ins Echtgeld-Paket. */
+    if (verbindungUnlesbar(req.uid)) {
+      const pos = (await getFirestore().doc(`users/${req.uid}/positions/${req.symbol}`).get()).data() as Position | undefined;
+      const schliesstBestand = !!pos && (req.side === 'sell' ? pos.side !== 'short' : pos.side === 'short');
+      // Eine reine Buch-Position schließt das Buch weiterhin selbst.
+      if (!schliesstBestand || pos.broker === true) {
+        logger.warn(
+          `executeTrade ${req.uid} ${req.symbol}: Broker-Verbindung nicht lesbar — `
+            + (schliesstBestand ? 'Ausstieg vertagt, nichts gebucht' : 'kein Einstieg'),
+        );
+        return { executed: false, reason: 'broker_nicht_erreichbar' };
+      }
+    }
+    return executePaperTrade(req, strategy);
+  }
 
   const db = getFirestore();
   const userRef = db.doc(`users/${req.uid}`);

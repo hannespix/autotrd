@@ -636,6 +636,52 @@ export async function runMomentum(now = new Date()): Promise<MomentumRunResult> 
   };
 }
 
+/** So lange bleibt ein Rebalancing fällig, dessen Verkäufe nicht gehen konnten. */
+export const VERKAUF_OFFEN_MAX_TAGE = 3;
+
+/** Seit wann warten Verkäufe (ISO)? `null`, sobald keiner mehr offen ist. */
+export function verkaufOffenSeit(bisher: unknown, offen: number, jetzt: Date): string | null {
+  if (offen <= 0) return null;
+  return typeof bisher === 'string' && Number.isFinite(Date.parse(bisher)) ? bisher : jetzt.toISOString();
+}
+
+/**
+ * Rebalancing fällig lassen, weil Verkäufe warten? Nur für wenige Tage
+ * (Red-Team 02.01.2027): Ein delisteter Titel bekommt NIE wieder einen Kurs —
+ * ohne Grenze liefe das wöchentliche Rebalancing ab da jeden Tag, mit neuen
+ * Käufen und Gebühren. Danach gilt der normale Takt, und es steht im Log.
+ */
+export function verkaufAufschieben(seit: string | null, jetzt: Date, uid = ''): boolean {
+  if (seit === null) return false;
+  if (jetzt.getTime() - Date.parse(seit) < VERKAUF_OFFEN_MAX_TAGE * 86_400_000) return true;
+  logger.error(`Rebalancing ${uid}: Verkäufe seit ${seit} nicht möglich (kein Kurs oder Broker nicht lesbar) — bitte prüfen`);
+  return false;
+}
+
+/**
+ * Verkaufskurs ohne Erfindung (02.01.2027). Bis dahin galt bei fehlendem Kurs
+ * der EINSTAND: Ein Konto ohne Broker buchte damit einen Verkauf ohne
+ * Gewinn und Verlust — ein Minus von 22 % verschwand spurlos. Jetzt: Kurs aus
+ * dem Lauf, sonst einzeln nachgeholt. Fehlt er immer noch, verkauft nur, wer
+ * einen Broker hat (dort zählt der echte Fill); sonst bleibt die Position bis
+ * zum nächsten Lauf stehen.
+ */
+export async function verkaufsPreis(
+  symbol: string,
+  einstand: number | undefined,
+  preise: ReadonlyMap<string, number>,
+  hatBroker: boolean,
+  hole: (s: readonly string[]) => Promise<ReadonlyMap<string, { price: number }>> = (x) => getSparkBatch([...x]),
+): Promise<number | null> {
+  const direkt = preise.get(symbol);
+  if (direkt !== undefined && direkt > 0) return direkt;
+  const nach = (await hole([symbol]).catch(() => null))?.get(symbol)?.price;
+  if (nach !== undefined && nach > 0) return nach;
+  if (hatBroker && einstand !== undefined && einstand > 0) return einstand;
+  logger.warn(`Verkauf ${symbol}: kein Kurs — nicht zum Einstand gebucht, nächster Lauf versucht es erneut`);
+  return null;
+}
+
 /**
  * Wöchentliches Rebalancing der ECHTEN Paper-Wallets im Momentum-Modus.
  *
@@ -770,9 +816,17 @@ async function rebalanceMomentumUsers(
       // Käufe belegen ihn — in der Reihenfolge, in der die Orders laufen.
       let offenZahl = gehalten.size;
       const posLimit = maxOpenPositions(clamped);
+      // Verkäufe, die heute nicht gehen konnten (kein Kurs, Broker nicht
+      // lesbar) — dann bleibt das Rebalancing fällig statt eine Woche zu ruhen.
+      let verkaufOffen = 0;
       for (const o of orders) {
-        const preis = preise.get(o.symbol) ?? gehalten.get(o.symbol)?.avgEntry;
-        if (!preis || !(preis > 0)) continue;
+        const preis = o.side === 'sell'
+          ? await verkaufsPreis(o.symbol, gehalten.get(o.symbol)?.avgEntry, preise, hatBroker)
+          : preise.get(o.symbol);
+        if (!preis || !(preis > 0)) {
+          if (o.side === 'sell') verkaufOffen += 1;
+          continue;
+        }
         const cls = classify(o.symbol);
         if (o.side === 'sell') {
           versucht += 1;
@@ -787,7 +841,7 @@ async function rebalanceMomentumUsers(
             // belegt das Limit im selben Lauf also weiter (Naht-Befund
             // 24.08., s. scanMarket.ts-Kommentar beim Risk-Exit).
             if (r.trade?.teilSchluss !== true) offenZahl -= 1;
-          }
+          } else if (r.reason === 'broker_nicht_erreichbar') verkaufOffen += 1;
           continue;
         }
         // Käufe stehen unter den Einstiegs-Toren (H2) und dem Positionslimit
@@ -834,6 +888,8 @@ async function rebalanceMomentumUsers(
         }
       }
 
+      const offenSeit = verkaufOffenSeit((await stateRef.get()).get('verkaufOffenSeit'), verkaufOffen, now);
+      const verkaufWarten = verkaufAufschieben(offenSeit, now, userDoc.id);
       // Der Zeitstempel wird IMMER gesetzt, auch wenn nichts zu tun war.
       // Sonst gälte das Rebalancing als überfällig und liefe täglich neu —
       // bei einem leeren Zielportfolio (Marktfilter zu) wäre das eine
@@ -850,15 +906,15 @@ async function rebalanceMomentumUsers(
           { merge: true },
         );
         logger.info(`Momentum-Rebalancing ${userDoc.id}: Käufe gesperrt — ${tore.einstieg}`);
-      } else if (rebalanceErledigt(versucht, ausgefuehrt)) {
+      } else if (!verkaufWarten && rebalanceErledigt(versucht, ausgefuehrt)) {
         await stateRef.set(
-          { lastRebalance: now.toISOString(), orders: orders.length, executed: ausgefuehrt, einstiegGesperrt: null },
+          { lastRebalance: now.toISOString(), orders: orders.length, executed: ausgefuehrt, einstiegGesperrt: null, verkaufOffenSeit: null },
           { merge: true },
         );
       } else {
         // Versucht, nichts ausgeführt — nächster Lauf erneut (s. `rebalanceErledigt`).
         await stateRef.set(
-          { letzterVersuch: now.toISOString(), orders: orders.length, versucht, executed: 0 },
+          { letzterVersuch: now.toISOString(), orders: orders.length, versucht, executed: ausgefuehrt, verkaufOffenSeit: offenSeit },
           { merge: true },
         );
       }
@@ -960,10 +1016,8 @@ async function rebalanceCoreSleeve(
         let verkauft = 0;
         for (const d of waisen) {
           const pos = d.data() as Position;
-          // Verkäufe schließen zum Kurs, den der Broker ohnehin bekommt —
-          // avgEntry-Fallback wie im Rebalancing oben.
-          const preis = preise.get(d.id) ?? pos.avgEntry;
-          if (!(preis > 0)) continue;
+          const preis = await verkaufsPreis(d.id, pos.avgEntry, preise, hatBroker);
+          if (!preis) continue;
           const r = await executeTrade(
             { uid: userDoc.id, symbol: d.id, side: 'sell', price: preis, source: 'engine', riskExit: 'core_aufloesung', assetClass: classify(d.id) },
             clamped,
@@ -1049,9 +1103,17 @@ async function rebalanceCoreSleeve(
       // Limit baut auch der Sockel nicht auf.
       let offenZahl = sockel.size;
       const posLimit = maxOpenPositions(clamped);
+      // Verkäufe, die heute nicht gehen konnten (kein Kurs, Broker nicht
+      // lesbar) — dann bleibt das Rebalancing fällig statt eine Woche zu ruhen.
+      let verkaufOffen = 0;
       for (const o of orders) {
-        const preis = preise.get(o.symbol) ?? sockel.get(o.symbol)?.avgEntry;
-        if (!preis || !(preis > 0)) continue;
+        const preis = o.side === 'sell'
+          ? await verkaufsPreis(o.symbol, sockel.get(o.symbol)?.avgEntry, preise, hatBroker)
+          : preise.get(o.symbol);
+        if (!preis || !(preis > 0)) {
+          if (o.side === 'sell') verkaufOffen += 1;
+          continue;
+        }
         const cls = classify(o.symbol);
         if (o.side === 'sell') {
           versucht += 1;
@@ -1066,7 +1128,7 @@ async function rebalanceCoreSleeve(
             // belegt das Limit im selben Lauf also weiter (Naht-Befund
             // 24.08., s. scanMarket.ts-Kommentar beim Risk-Exit).
             if (r.trade?.teilSchluss !== true) offenZahl -= 1;
-          }
+          } else if (r.reason === 'broker_nicht_erreichbar') verkaufOffen += 1;
           continue;
         }
         // Käufe stehen unter den Einstiegs-Toren (H2) und dem Positionslimit.
@@ -1113,6 +1175,8 @@ async function rebalanceCoreSleeve(
         }
       }
 
+      const offenSeit = verkaufOffenSeit((await stateRef.get()).get('verkaufOffenSeit'), verkaufOffen, now);
+      const verkaufWarten = verkaufAufschieben(offenSeit, now, userDoc.id);
       // Gesperrte Käufe VERSCHIEBEN das Rebalancing (siehe oben bei den
       // Momentum-Wallets) — der Stempel bleibt dann stehen.
       if (tore.einstieg) {
@@ -1121,15 +1185,15 @@ async function rebalanceCoreSleeve(
           { merge: true },
         );
         logger.info(`Sockel-Rebalancing ${userDoc.id}: Käufe gesperrt — ${tore.einstieg}`);
-      } else if (rebalanceErledigt(versucht, ausgefuehrt)) {
+      } else if (!verkaufWarten && rebalanceErledigt(versucht, ausgefuehrt)) {
         await stateRef.set(
-          { lastRebalance: now.toISOString(), orders: orders.length, executed: ausgefuehrt, anteilPct: anteil, einstiegGesperrt: null },
+          { lastRebalance: now.toISOString(), orders: orders.length, executed: ausgefuehrt, anteilPct: anteil, einstiegGesperrt: null, verkaufOffenSeit: null },
           { merge: true },
         );
       } else {
         // Versucht, nichts ausgeführt — nächster Lauf erneut (s. `rebalanceErledigt`).
         await stateRef.set(
-          { letzterVersuch: now.toISOString(), orders: orders.length, versucht, executed: 0, anteilPct: anteil },
+          { letzterVersuch: now.toISOString(), orders: orders.length, versucht, executed: ausgefuehrt, anteilPct: anteil, verkaufOffenSeit: offenSeit },
           { merge: true },
         );
       }
